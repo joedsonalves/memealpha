@@ -13,7 +13,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import config, fomo_client, scam_gate, signal_engine, simulation
+from . import config, fomo_client, scam_gate, signal_engine, simulation, token_filter
 from .db import get_session, init_db
 from .models import Token, Wallet, WalletAction, utcnow
 
@@ -23,15 +23,18 @@ def _log(msg: str) -> None:
     print(f"[{ts}] {msg}", flush=True)
 
 
-def get_or_create_token(session, chain: str, contract_address: str) -> Token:
+def get_or_create_token(session, chain: str, contract_address: str, symbol: str | None = None) -> Token:
     token = (
         session.query(Token)
         .filter_by(chain=chain, contract_address=contract_address)
         .one_or_none()
     )
     if token is None:
-        token = Token(chain=chain, contract_address=contract_address)
+        token = Token(chain=chain, contract_address=contract_address, symbol=symbol)
         session.add(token)
+        session.commit()
+    elif symbol and not token.symbol:
+        token.symbol = symbol
         session.commit()
     return token
 
@@ -42,7 +45,7 @@ def ingest_leaderboard_and_profiles(session, ctx) -> None:
     _log(f"Leaderboard: {len(leaderboard)} carteiras.")
 
     now = utcnow()
-    handles_to_refresh = []
+    stale_handles_in_rank_order = []
     for row in leaderboard:
         wallet = session.query(Wallet).filter_by(handle=row["handle"]).one_or_none()
         if wallet is None:
@@ -58,9 +61,20 @@ def ingest_leaderboard_and_profiles(session, ctx) -> None:
             or (now - wallet.profile_checked_at).total_seconds()
             > config.PROFILE_REFRESH_MAX_AGE_HOURS * 3600
         )
-        if stale and len(handles_to_refresh) < config.PROFILE_REFRESH_TOP_N:
-            handles_to_refresh.append(row["handle"])
+        if stale:
+            stale_handles_in_rank_order.append(row["handle"])
     session.commit()
+
+    # Carteira "Emergentes" (pouco seguidores, bom historico) nao mora no
+    # topo do ranking por PnL absoluto - quem esta la ja tende a ser famosa.
+    # Por isso a amostra do ciclo pega metade do topo (onde a categoria
+    # Urgente vive) e metade do FUNDO do leaderboard (onde uma carteira
+    # habilidosa mas ainda nao seguida tem mais chance de aparecer), em vez
+    # de so avancar sequencialmente rank 1, 2, 3... - ver ADR 009.
+    half = max(1, config.PROFILE_REFRESH_TOP_N // 2)
+    top_half = stale_handles_in_rank_order[:half]
+    bottom_half = [h for h in stale_handles_in_rank_order[-half:] if h not in top_half]
+    handles_to_refresh = top_half + bottom_half
 
     _log(f"Atualizando perfil de {len(handles_to_refresh)} carteiras (seguidores + swaps)...")
     for handle in handles_to_refresh:
@@ -92,7 +106,9 @@ def ingest_leaderboard_and_profiles(session, ctx) -> None:
             token_id = None
             resolved = False
             if swap["chain"] and swap["contract_address"]:
-                token = get_or_create_token(session, swap["chain"], swap["contract_address"])
+                token = get_or_create_token(
+                    session, swap["chain"], swap["contract_address"], symbol=swap["symbol_raw"]
+                )
                 token_id = token.id
                 resolved = True
 
@@ -114,6 +130,15 @@ def ingest_leaderboard_and_profiles(session, ctx) -> None:
 
 
 def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> None:
+    # Filtro de memecoin primeiro - mais barato que checar posicao (DB) e
+    # MUITO mais barato que buscar snapshot/Scam Gate (rede). O MemeAlpha
+    # tradeia memecoin, nao ETH/stablecoin/acao tokenizada so porque uma
+    # carteira trackeada tambem tem esses ativos na carteira.
+    ok, motivo = token_filter.is_probable_memecoin(token.symbol)
+    if not ok:
+        _log(f"  [{category}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin: {motivo}")
+        return
+
     decision = simulation.check_existing_position(session, token.id, category)
     if decision == "ignorar":
         _log(f"  [{category}] token {token.chain}/{token.contract_address[:10]}... ja tem posicao aberta, ignorando.")
@@ -128,6 +153,11 @@ def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> N
     price = snapshot.get("price_usd")
     if not price:
         _log(f"  sem preco pra token {token.contract_address[:10]}..., pulando.")
+        return
+
+    ok, motivo = token_filter.is_probable_memecoin(token.symbol, snapshot.get("market_cap_usd"))
+    if not ok:
+        _log(f"  [{category}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin (pos-snapshot): {motivo}")
         return
 
     token_age_hours = None  # created_text ainda nao convertido pra horas - v1 deixa None (trata como INSUFFICIENT_HISTORY nunca, so quando soubermos parsear)
