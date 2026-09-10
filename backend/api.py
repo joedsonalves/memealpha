@@ -16,7 +16,9 @@ from .db import get_session, init_db
 from .models import (
     FictitiousWallet,
     Position,
+    ResearchRun,
     ScamCheck,
+    SnipeTarget,
     Token,
     Trade,
     Wallet,
@@ -46,7 +48,7 @@ def get_state():
     session = get_session()
     try:
         bancas = {
-            w.category: w.cash_usd for w in session.query(FictitiousWallet).all()
+            f"{w.category}:{w.portfolio}": w.cash_usd for w in session.query(FictitiousWallet).all()
         }
         open_positions = session.query(Position).filter(Position.closed_at.is_(None)).count()
         total_trades = session.query(Trade).count()
@@ -59,6 +61,9 @@ def get_state():
         scam_blocked = session.query(ScamCheck).filter_by(verdict="BLOCKED").count()
         scam_suspect = session.query(ScamCheck).filter_by(verdict="SUSPECT").count()
         scam_clean = session.query(ScamCheck).filter_by(verdict="CLEAN").count()
+        research_runs_total = session.query(ResearchRun).count()
+        snipe_targets_total = session.query(SnipeTarget).count()
+        snipe_targets_fired = session.query(SnipeTarget).filter_by(outcome="fired").count()
 
         return {
             "bancas": bancas,
@@ -74,6 +79,9 @@ def get_state():
             "scam_blocked": scam_blocked,
             "scam_suspect": scam_suspect,
             "scam_clean": scam_clean,
+            "research_runs_total": research_runs_total,
+            "snipe_targets_total": snipe_targets_total,
+            "snipe_targets_fired": snipe_targets_fired,
             "kill_switch": os.path.exists(config.KILL_SWITCH_PATH),
         }
     finally:
@@ -93,6 +101,7 @@ def get_trades(limit: int = 50):
                     "id": t.id,
                     "ts_fill": t.ts_fill.isoformat(),
                     "category": t.category,
+                    "portfolio": t.portfolio,
                     "side": t.side,
                     "size_usd": t.size_usd,
                     "fill_price_usd": t.fill_price_usd,
@@ -117,6 +126,7 @@ def get_positions():
             out.append(
                 {
                     "category": p.category,
+                    "portfolio": p.portfolio,
                     "quantity": p.quantity,
                     "avg_entry_price_usd": p.avg_entry_price_usd,
                     "opened_at": p.opened_at.isoformat(),
@@ -172,6 +182,52 @@ def get_scam_checks(limit: int = 50):
                 }
             )
         return out
+    finally:
+        session.close()
+
+
+@app.get("/api/research_runs")
+def get_research_runs(limit: int = 20):
+    session = get_session()
+    try:
+        runs = session.query(ResearchRun).order_by(ResearchRun.ts.desc()).limit(limit).all()
+        return [
+            {
+                "id": r.id,
+                "ts": r.ts.isoformat(),
+                "run_type": r.run_type,
+                "status": r.status,
+                "error_detail": r.error_detail,
+                "duration_seconds": r.duration_seconds,
+                "n_items": len(r.structured_output) if isinstance(r.structured_output, list) else None,
+            }
+            for r in runs
+        ]
+    finally:
+        session.close()
+
+
+@app.get("/api/snipe_targets")
+def get_snipe_targets(limit: int = 50):
+    session = get_session()
+    try:
+        targets = session.query(SnipeTarget).order_by(SnipeTarget.created_at.desc()).limit(limit).all()
+        return [
+            {
+                "id": t.id,
+                "token_name": t.token_name,
+                "platform": t.platform,
+                "discovery_source": t.discovery_source,
+                "confidence": t.confidence,
+                "chain": t.chain,
+                "contract_address": t.contract_address,
+                "created_at": t.created_at.isoformat(),
+                "resolved_at": t.resolved_at.isoformat() if t.resolved_at else None,
+                "fired_at": t.fired_at.isoformat() if t.fired_at else None,
+                "outcome": t.outcome,
+            }
+            for t in targets
+        ]
     finally:
         session.close()
 

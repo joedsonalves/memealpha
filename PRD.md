@@ -349,6 +349,12 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
 
 ## 15. Roadmap
 
+> Status real (não o plano original): Fases 1 e 2 implementadas fora de ordem e em conjunto (ver
+> ADR 012, ADR 016), Fase 3 (Claude Code 2x/dia + A/B + sniping Discovery/Trigger) implementada em
+> `backend/claude_research.py` - ver `MemeAlpha-Vault/decisoes/ADR 018`. Faltam: Porta B do Scam
+> Gate (Fase 1), Fase 0 empírica completa, e os gates de saída (volume de trades, dias estáveis)
+> de todas as fases - ninguém foi medido ainda, só construído.
+
 | Fase | Entrega | Gate de saída |
 |---|---|---|
 | **0** | API vs. scraping (item 2), densidade de sinal 48h (item 3), auditoria de Agent-Reach/Obscura | Item 1 já resolvido nesta sessão |

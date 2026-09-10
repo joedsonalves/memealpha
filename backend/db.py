@@ -15,11 +15,28 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 def init_db() -> None:
     Base.metadata.create_all(engine)
     with SessionLocal() as session:
-        for category in ("urgente", "emergentes", "cruzamento"):
-            existing = session.query(FictitiousWallet).filter_by(category=category).one_or_none()
+        # A/B por categoria de whale-tracking (PRD.md secao 6); sniping so
+        # tem portfolio A - nao existe "sniping + LLM" separado, o Discovery
+        # ja E a etapa de LLM (PRD.md secao 5).
+        combos = [
+            ("urgente", "A"), ("urgente", "B"),
+            ("emergentes", "A"), ("emergentes", "B"),
+            ("cruzamento", "A"), ("cruzamento", "B"),
+            ("sniping", "A"),
+        ]
+        for category, portfolio in combos:
+            existing = (
+                session.query(FictitiousWallet)
+                .filter_by(category=category, portfolio=portfolio)
+                .one_or_none()
+            )
             if existing is None:
                 session.add(
-                    FictitiousWallet(category=category, cash_usd=config.FICTITIOUS_STARTING_CASH_USD)
+                    FictitiousWallet(
+                        category=category,
+                        portfolio=portfolio,
+                        cash_usd=config.FICTITIOUS_STARTING_CASH_USD,
+                    )
                 )
         session.commit()
 

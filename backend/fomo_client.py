@@ -205,6 +205,21 @@ def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
     return result
 
 
+def search_token_by_name(ctx: BrowserContext, name: str) -> tuple[str, str] | None:
+    """Wrapper publico de _search_token_on_page pra quando nao ha uma pagina
+    do fomo.family ja aberta - usado pelo Snipe Trigger (backend/runner.py)
+    pra tentar resolver um SnipeTarget descoberto sem contrato conhecido."""
+    page = ctx.new_page()
+    try:
+        page.goto(f"{config.FOMO_BASE_URL}/", wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(1000)
+        return _search_token_on_page(page, name)
+    except Exception:
+        return None
+    finally:
+        page.close()
+
+
 def get_wallet_profile(ctx: BrowserContext, handle: str) -> dict:
     """Navega ate o perfil e extrai seguidores, contagem de trades e o
     historico recente de swaps (best-effort - contrato so resolvido quando o

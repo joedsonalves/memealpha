@@ -1,6 +1,6 @@
-"""Loop principal da Fase 1 (PRD.md secao 15): tracker + scam gate + checagem
-de posicao + simulacao, rodando sobre a banca ficticia. Sem LLM, sem sniping
-ainda - mas com dashboard (backend/api.py + backend/static/).
+"""Loop principal: tracker + scam gate + checagem de posicao + simulacao
+(Fase 1), pesquisa via Claude Code + snipe discovery/trigger (Fase 3 - ver
+ADR 018). Dashboard em backend/api.py + backend/static/.
 
 Uso:
     python -m backend.runner              # um ciclo e sai
@@ -9,14 +9,13 @@ Uso:
 
 import argparse
 import os
-import sys
 import time
 import traceback
 from datetime import datetime, timezone
 
-from . import config, fomo_client, scam_gate, signal_engine, simulation, token_filter
+from . import claude_research, config, fomo_client, scam_gate, signal_engine, simulation, token_filter
 from .db import get_session, init_db
-from .models import Token, Wallet, WalletAction, utcnow
+from .models import Position, ScamCheck, SnipeTarget, Token, Wallet, WalletAction, utcnow
 
 
 def kill_switch_active() -> bool:
@@ -134,9 +133,12 @@ def ingest_leaderboard_and_profiles(session, ctx) -> None:
             _log(f"  @{handle}: classificada como '{wallet.category}' (seguidores={wallet.followers_count}).")
 
 
-def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> None:
+def try_execute_buy(
+    session, ctx, token: Token, category: str, reason: str, portfolio: str = "A", research_run_id: int | None = None
+) -> None:
+    tag = f"{category}/{portfolio}"
     if kill_switch_active():
-        _log(f"  [{category}] kill switch ativo - nenhuma compra nova ate ser desligado na GUI.")
+        _log(f"  [{tag}] kill switch ativo - nenhuma compra nova ate ser desligado na GUI.")
         return
 
     # Filtro de memecoin primeiro - mais barato que checar posicao (DB) e
@@ -145,12 +147,12 @@ def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> N
     # carteira trackeada tambem tem esses ativos na carteira.
     ok, motivo = token_filter.is_probable_memecoin(token.symbol)
     if not ok:
-        _log(f"  [{category}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin: {motivo}")
+        _log(f"  [{tag}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin: {motivo}")
         return
 
-    decision = simulation.check_existing_position(session, token.id, category)
+    decision = simulation.check_existing_position(session, token.id, category, portfolio)
     if decision == "ignorar":
-        _log(f"  [{category}] token {token.chain}/{token.contract_address[:10]}... ja tem posicao aberta, ignorando.")
+        _log(f"  [{tag}] token {token.chain}/{token.contract_address[:10]}... ja tem posicao aberta, ignorando.")
         return
 
     try:
@@ -166,13 +168,13 @@ def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> N
 
     ok, motivo = token_filter.is_probable_memecoin(token.symbol, snapshot.get("market_cap_usd"))
     if not ok:
-        _log(f"  [{category}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin (pos-snapshot): {motivo}")
+        _log(f"  [{tag}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin (pos-snapshot): {motivo}")
         return
 
-    token_age_hours = None  # created_text ainda nao convertido pra horas - v1 deixa None (trata como INSUFFICIENT_HISTORY nunca, so quando soubermos parsear)
+    # sniping mira token recem-lancado de proposito - trata idade curta como
+    # INSUFFICIENT_HISTORY esperado, nao erro (PRD.md secao 4)
+    token_age_hours = 0.0 if category == "sniping" else None
     gate = scam_gate.evaluate(ctx, token.chain, token.contract_address, token_age_hours)
-
-    from .models import ScamCheck
 
     scam_check = ScamCheck(
         token_id=token.id,
@@ -188,7 +190,7 @@ def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> N
     session.commit()
 
     if gate["verdict"] == "BLOCKED":
-        _log(f"  [{category}] BLOCKED pelo Scam Gate: {gate['reason']}")
+        _log(f"  [{tag}] BLOCKED pelo Scam Gate: {gate['reason']}")
         return
 
     full_reason = f"{reason} | Scam Gate: {gate['verdict']} - {gate['reason']}"
@@ -200,16 +202,16 @@ def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> N
         liquidity_usd=snapshot.get("liquidity_usd"),
         reason=full_reason,
         scam_check_id=scam_check.id,
+        portfolio=portfolio,
+        research_run_id=research_run_id,
     )
     if trade:
-        _log(f"  [{category}] COMPRA simulada: ${trade.size_usd:.2f} @ ${trade.fill_price_usd:.6f} ({gate['verdict']})")
+        _log(f"  [{tag}] COMPRA simulada: ${trade.size_usd:.2f} @ ${trade.fill_price_usd:.6f} ({gate['verdict']})")
     else:
-        _log(f"  [{category}] compra nao executada (banca/liquidez insuficiente).")
+        _log(f"  [{tag}] compra nao executada (banca/liquidez insuficiente).")
 
 
 def check_exits(session, ctx) -> None:
-    from .models import Position
-
     open_positions = session.query(Position).filter(Position.closed_at.is_(None)).all()
     if not open_positions:
         return
@@ -223,6 +225,11 @@ def check_exits(session, ctx) -> None:
             config.CRUZAMENTO_TAKE_PROFIT_PCT,
             config.CRUZAMENTO_TIME_STOP_HOURS,
         ),
+        # sniping: sem take-profit fixo aqui de proposito - PRD.md secao 5 nao
+        # define um, e herdar cegamente o da Urgente nao faz sentido (dinamica
+        # de token recem-lancado e diferente). CHUTE INICIAL generoso so pra
+        # nao deixar posicao aberta pra sempre.
+        "sniping": (-0.60, 2.00, 72),
     }
 
     now = utcnow()
@@ -257,9 +264,136 @@ def check_exits(session, ctx) -> None:
                 price_usd=price,
                 liquidity_usd=snapshot.get("liquidity_usd"),
                 reason=f"Saida por {reason}",
+                portfolio=position.portfolio,
             )
             if trade:
-                _log(f"  [{position.category}] VENDA simulada ({reason}): pnl=${trade.pnl_usd:.2f}")
+                _log(f"  [{position.category}/{position.portfolio}] VENDA simulada ({reason}): pnl=${trade.pnl_usd:.2f}")
+
+
+def process_portfolio_research(session, ctx) -> None:
+    """RF5 (PRD.md secao 6): 2x/dia, analisa os tokens com posicao aberta
+    (Portfolio A) e decide se a carteira B (sinal + LLM) compra/vende/segura.
+    Nunca cria posicao em token fora da whitelist, mesmo que o Claude Code
+    sugira - fecha o vetor de prompt injection via resultado de busca."""
+    if not claude_research.should_run(session, "portfolio"):
+        return
+
+    radar = claude_research.radar_tokens(session)
+    if not radar:
+        _log("Pesquisa de portfolio: nada em posicao aberta ainda, pulando esta rodada.")
+        return
+
+    _log(f"Rodando pesquisa de portfolio via Claude Code ({len(radar)} tokens no radar)...")
+    run = claude_research.run_portfolio_research(session)
+    if run.status != "ok":
+        _log(f"  pesquisa de portfolio falhou: {run.error_detail}")
+        return
+
+    radar_by_address = {t.contract_address: t for t in radar}
+    for item in run.structured_output or []:
+        if not isinstance(item, dict):
+            continue
+        addr = item.get("contract_address")
+        token = radar_by_address.get(addr)
+        if token is None:
+            _log(f"  [portfolio-B] ignorando item fora da whitelist: {addr}")
+            continue
+
+        pos_a = (
+            session.query(Position)
+            .filter_by(token_id=token.id, portfolio="A")
+            .filter(Position.closed_at.is_(None))
+            .first()
+        )
+        if pos_a is None:
+            continue
+        category = pos_a.category
+
+        action = item.get("action")
+        confidence = item.get("confidence") or 0.0
+        justificativa = (item.get("justificativa") or "")[:300]
+
+        if action == "buy":
+            try_execute_buy(
+                session, ctx, token, category,
+                f"Research LLM (conf={confidence:.2f}): {justificativa}",
+                portfolio="B", research_run_id=run.id,
+            )
+        elif action == "sell":
+            pos_b = simulation.get_open_position(session, token.id, category, "B")
+            if pos_b is None:
+                continue
+            try:
+                snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+            except Exception as e:
+                _log(f"  falhou snapshot pra venda sugerida pela LLM: {e}")
+                continue
+            price = snapshot.get("price_usd")
+            if not price:
+                continue
+            trade = simulation.execute_simulated_sell(
+                session, token, category, price, snapshot.get("liquidity_usd"),
+                f"Research LLM sell (conf={confidence:.2f}): {justificativa}", portfolio="B",
+            )
+            if trade:
+                _log(f"  [{category}/B] VENDA simulada (research): pnl=${trade.pnl_usd:.2f}")
+        # action == "hold": nao faz nada, de proposito
+
+
+def process_snipe_discovery(session) -> None:
+    """RF6 (PRD.md secao 5): 2x/dia, caca lancamentos novos. So descobre e
+    registra snipe_targets - quem dispara a compra e check_snipe_triggers."""
+    if not claude_research.should_run(session, "snipe_discovery"):
+        return
+    _log("Rodando caca de sniping via Claude Code...")
+    run = claude_research.run_snipe_discovery(session)
+    if run.status != "ok":
+        _log(f"  snipe discovery falhou: {run.error_detail}")
+        return
+    n = len(run.structured_output or [])
+    _log(f"  snipe discovery: {n} candidatos brutos, ver quantos viraram snipe_targets no dashboard.")
+
+
+def check_snipe_triggers(session, ctx) -> None:
+    """Trigger continuo e deterministico (PRD.md secao 5) - sem LLM. Tenta
+    resolver o contrato de alvos ainda sem endereco (via busca no site) e
+    dispara a compra simulada assim que resolvido."""
+    if kill_switch_active():
+        return
+
+    pending = (
+        session.query(SnipeTarget)
+        .filter(SnipeTarget.fired_at.is_(None))
+        .filter(SnipeTarget.outcome.is_(None))
+        .all()
+    )
+    if not pending:
+        return
+    _log(f"Checando {len(pending)} alvos de sniping...")
+
+    now = utcnow()
+    for target in pending:
+        age_hours = (now - target.created_at).total_seconds() / 3600
+        if age_hours > config.SNIPE_TARGET_MAX_AGE_HOURS:
+            target.outcome = "expired"
+            session.commit()
+            _log(f"  [sniping] '{target.token_name}' expirou sem resolver contrato ({age_hours:.0f}h).")
+            continue
+
+        if not target.contract_address:
+            resolved = fomo_client.search_token_by_name(ctx, target.token_name)
+            if resolved is None:
+                continue
+            target.chain, target.contract_address = resolved
+            target.resolved_at = now
+            session.commit()
+            _log(f"  [sniping] '{target.token_name}' resolvido: {target.chain}/{target.contract_address[:10]}...")
+
+        token = get_or_create_token(session, target.chain, target.contract_address, symbol=target.token_name)
+        try_execute_buy(session, ctx, token, "sniping", f"Snipe: {target.discovery_source or target.platform or ''}")
+        target.fired_at = now
+        target.outcome = "fired"
+        session.commit()
 
 
 def run_cycle() -> None:
@@ -298,6 +432,10 @@ def run_cycle() -> None:
                 try_execute_buy(session, ctx, token, c["category"], c["reason"])
                 action.processed = True
                 session.commit()
+
+            check_snipe_triggers(session, ctx)
+            process_portfolio_research(session, ctx)
+            process_snipe_discovery(session)
 
         _log("Ciclo concluido.")
     finally:

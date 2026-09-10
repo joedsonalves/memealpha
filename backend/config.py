@@ -85,6 +85,21 @@ FICTITIOUS_STARTING_CASH_USD = 10_000
 # estabelecido/bridgeado (ETH, BTC, etc.), nao memecoin. CHUTE INICIAL.
 MAX_MEMECOIN_MARKET_CAP_USD = 2_000_000_000
 
+# --- Claude Code (PRD.md secao 6): pesquisa de portfolio + snipe discovery,
+# 2x/dia cada. CLI aberto com --dangerously-skip-permissions (autorizado
+# pelo usuario, mesmo padrao do SISYPHOS/ROLLOUTLOUD) e com ferramentas
+# LIGADAS (ao contrario do CLAUDE-CONCIL, que desliga de proposito) - aqui
+# a pesquisa de verdade na internet via Agent-Reach e o ponto todo.
+CLAUDE_MODEL = "sonnet"
+RESEARCH_INTERVAL_HOURS = 12  # 2x/dia
+CLAUDE_TIMEOUT_SECONDS = 600  # pesquisa com ferramentas demora mais que geracao pura de texto
+CLAUDE_MAX_BUDGET_USD = 2.0  # teto de gasto por chamada, --max-budget-usd
+
+# --- Categoria Sniping (PRD.md secao 5) ---
+SNIPE_MAX_POSITION_PCT_OF_BANKROLL = 0.01  # teto 1% - INSUFFICIENT_HISTORY quase sempre
+SNIPE_MIN_CONFIDENCE = 0.5  # abaixo disso o Discovery nao vira snipe_target
+SNIPE_TARGET_MAX_AGE_HOURS = 48  # sem resolver contrato depois disso, expira
+
 # --- Scam Gate ---
 SCAM_GATE_MIN_TOKEN_AGE_HOURS = 6  # abaixo disso: INSUFFICIENT_HISTORY
 SCAM_GATE_TOP10_SUSPECT_PCT = 40.0  # acima disso: SUSPECT

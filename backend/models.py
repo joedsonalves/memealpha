@@ -117,21 +117,26 @@ class ScamCheck(Base):
 
 
 class Position(Base):
-    """Posicao simulada aberta/fechada por categoria. A checagem de posicao
-    existente (PRD.md secao 3) consulta esta tabela antes de qualquer entrada.
+    """Posicao simulada aberta/fechada por categoria e portfolio. A checagem
+    de posicao existente (PRD.md secao 3) consulta esta tabela antes de
+    qualquer entrada. portfolio: 'A' (sinal puro) | 'B' (sinal + ajuste da
+    LLM) - ver ADR 018. Sniping usa portfolio 'A' (nao tem A/B, PRD.md secao 5).
     """
 
     __tablename__ = "positions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     token_id: Mapped[int] = mapped_column(ForeignKey("tokens.id"), index=True)
-    category: Mapped[str] = mapped_column(String(32), index=True)  # urgente|emergentes|cruzamento
+    category: Mapped[str] = mapped_column(String(32), index=True)  # urgente|emergentes|cruzamento|sniping
+    portfolio: Mapped[str] = mapped_column(String(4), default="A")  # A|B
     quantity: Mapped[float] = mapped_column(Float, default=0.0)
     avg_entry_price_usd: Mapped[float] = mapped_column(Float, default=0.0)
     opened_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-    __table_args__ = (UniqueConstraint("token_id", "category", name="uq_open_position_per_category"),)
+    __table_args__ = (
+        UniqueConstraint("token_id", "category", "portfolio", name="uq_open_position_per_category_portfolio"),
+    )
 
 
 class Trade(Base):
@@ -144,6 +149,7 @@ class Trade(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     token_id: Mapped[int] = mapped_column(ForeignKey("tokens.id"), index=True)
     category: Mapped[str] = mapped_column(String(32), index=True)
+    portfolio: Mapped[str] = mapped_column(String(4), default="A")  # A|B
     side: Mapped[str] = mapped_column(String(8))  # buy | sell
     ts_signal: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     ts_fill: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -154,15 +160,60 @@ class Trade(Base):
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     scam_check_id: Mapped[int | None] = mapped_column(ForeignKey("scam_checks.id"), nullable=True)
+    research_run_id: Mapped[int | None] = mapped_column(ForeignKey("research_runs.id"), nullable=True)
 
 
 class FictitiousWallet(Base):
-    """Uma linha por categoria - cada categoria roda sua propria banca
-    ficticia isolada (PRD.md secao 2: comparar taxa de acerto por categoria)."""
+    """Uma linha por categoria+portfolio - cada combinacao roda sua propria
+    banca ficticia isolada (PRD.md secao 2 e 6: comparar taxa de acerto por
+    categoria E entre sinal puro (A) vs sinal+LLM (B))."""
 
     __tablename__ = "fictitious_wallets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    category: Mapped[str] = mapped_column(String(32), unique=True)
+    category: Mapped[str] = mapped_column(String(32))
+    portfolio: Mapped[str] = mapped_column(String(4), default="A")  # A|B
     cash_usd: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    __table_args__ = (UniqueConstraint("category", "portfolio", name="uq_wallet_category_portfolio"),)
+
+
+class ResearchRun(Base):
+    """Uma rodada de pesquisa via Claude Code (PRD.md secao 6) - portfolio
+    (analisa sinais ja trackeados) ou snipe_discovery (caca lancamentos)."""
+
+    __tablename__ = "research_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    run_type: Mapped[str] = mapped_column(String(32), index=True)  # portfolio|snipe_discovery
+    prompt_sent: Mapped[str] = mapped_column(Text)
+    raw_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    structured_output: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(16))  # ok|erro
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class SnipeTarget(Base):
+    """Candidato de sniping descoberto pelo Discovery (PRD.md secao 5).
+    Token normalmente ainda nao tem contrato conhecido na descoberta - o
+    Trigger tenta resolver a cada ciclo (backend/runner.py::check_snipe_triggers)."""
+
+    __tablename__ = "snipe_targets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_name: Mapped[str] = mapped_column(String(128))
+    platform: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    expected_launch_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contract_address: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    chain: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    discovery_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    discovery_run_id: Mapped[int | None] = mapped_column(ForeignKey("research_runs.id"), nullable=True)
+    confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    fired_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)  # None|fired|expired

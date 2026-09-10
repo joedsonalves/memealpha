@@ -186,6 +186,7 @@
   .tag.urgente { background: rgba(255, 75, 216, 0.15); color: var(--magenta); }
   .tag.emergentes { background: rgba(75, 243, 255, 0.15); color: var(--cyan); }
   .tag.cruzamento { background: rgba(255, 194, 60, 0.15); color: var(--amber); }
+  .tag.sniping { background: rgba(75, 243, 255, 0.15); color: var(--cyan); font-weight: 700; }
   .badge { font-size: 10px; padding: 2px 7px; border-radius: 10px; letter-spacing: 1px; }
   .badge.BLOCKED { background: rgba(255,75,110,0.18); color: var(--red); }
   .badge.SUSPECT { background: rgba(255,194,60,0.18); color: var(--amber); }
@@ -211,6 +212,11 @@
 
 <div class="tiles" id="tiles"></div>
 
+<div class="panel">
+  <h2>Bancas ficticias <span class="mono-dim" style="font-weight:400;">(A = sinal puro, B = sinal + Claude Code)</span></h2>
+  <div id="bancas-table"><div class="empty">carregando...</div></div>
+</div>
+
 <div class="grid">
   <div>
     <div class="panel">
@@ -221,6 +227,10 @@
       <h2>Scam Gate &mdash; checagens recentes</h2>
       <div class="scroll" id="scam-list"><div class="empty">nenhuma checagem ainda</div></div>
     </div>
+    <div class="panel">
+      <h2>Pesquisa via Claude Code <span class="mono-dim" style="font-weight:400;">(2x/dia)</span></h2>
+      <div class="scroll" id="research-list"><div class="empty">nenhuma rodada ainda</div></div>
+    </div>
   </div>
   <div>
     <div class="panel">
@@ -230,6 +240,10 @@
     <div class="panel">
       <h2>Carteiras classificadas</h2>
       <div class="scroll" id="wallets-table"><div class="empty">nenhuma ainda</div></div>
+    </div>
+    <div class="panel">
+      <h2>Radar de sniping <span class="mono-dim" style="font-weight:400;">(Discovery 2x/dia + Trigger cont&iacute;nuo)</span></h2>
+      <div class="scroll" id="snipe-list"><div class="empty">nenhum alvo descoberto ainda</div></div>
     </div>
     <div class="panel">
       <h2>Targets configurados <span class="mono-dim" style="font-weight:400;">(so leitura por enquanto)</span></h2>
@@ -282,14 +296,12 @@ async function toggleKillSwitch() {
 }
 
 function renderTiles(state) {
-  const bancas = state.bancas || {};
   const tiles = [
-    {label: 'Banca Urgente', value: fmtUsd(bancas.urgente), cls: 'cash'},
-    {label: 'Banca Emergentes', value: fmtUsd(bancas.emergentes), cls: 'cash'},
-    {label: 'Banca Cruzamento', value: fmtUsd(bancas.cruzamento), cls: 'cash'},
     {label: 'Posições abertas', value: state.open_positions, cls: ''},
     {label: 'Trades totais', value: state.total_trades, cls: ''},
     {label: 'Carteiras (U/E)', value: `${state.urgente_count}/${state.emergentes_count}`, cls: ''},
+    {label: 'Pesquisas Claude Code', value: state.research_runs_total, cls: ''},
+    {label: 'Snipe targets', value: `${state.snipe_targets_fired}/${state.snipe_targets_total} disparados`, cls: ''},
     {label: 'Scam: Blocked', value: state.scam_blocked, cls: 'blocked'},
     {label: 'Scam: Suspect', value: state.scam_suspect, cls: 'suspect'},
     {label: 'Scam: Clean', value: state.scam_clean, cls: 'clean'},
@@ -302,6 +314,55 @@ function renderTiles(state) {
   const btn = document.getElementById('kill-btn');
   btn.textContent = killSwitchState ? '⛔ KILL SWITCH ATIVO — CLIQUE PRA LIGAR' : '● OPERANDO — KILL SWITCH';
   btn.classList.toggle('killed', killSwitchState);
+}
+
+function renderBancas(bancas) {
+  const cats = ['urgente', 'emergentes', 'cruzamento', 'sniping'];
+  const rows = cats.map(cat => {
+    const a = bancas[`${cat}:A`];
+    const b = bancas[`${cat}:B`];
+    return `<tr>
+      <td><span class="tag ${cat}">${cat}</span></td>
+      <td>${a != null ? fmtUsd(a) : '--'}</td>
+      <td>${b != null ? fmtUsd(b) : '<span class="mono-dim">n/a</span>'}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('bancas-table').innerHTML =
+    `<table><tr><th>Categoria</th><th>Portfolio A</th><th>Portfolio B</th></tr>${rows}</table>`;
+}
+
+function renderResearchRuns(runs) {
+  if (!runs.length) {
+    document.getElementById('research-list').innerHTML = '<div class="empty">nenhuma rodada ainda</div>';
+    return;
+  }
+  document.getElementById('research-list').innerHTML = runs.map(r => `
+    <div class="feed-item">
+      <div>
+        <span class="badge ${r.status === 'ok' ? 'CLEAN' : 'BLOCKED'}">${r.status.toUpperCase()}</span>
+        ${r.run_type} ${r.n_items != null ? `(${r.n_items} itens)` : ''}
+        ${r.error_detail ? `<span class="mono-dim">${r.error_detail.slice(0,60)}</span>` : ''}
+      </div>
+      <div class="mono-dim">${fmtTime(r.ts)} ${r.duration_seconds ? `· ${r.duration_seconds.toFixed(0)}s` : ''}</div>
+    </div>
+  `).join('');
+}
+
+function renderSnipeTargets(targets) {
+  if (!targets.length) {
+    document.getElementById('snipe-list').innerHTML = '<div class="empty">nenhum alvo descoberto ainda</div>';
+    return;
+  }
+  const outcomeBadge = (o) => o === 'fired' ? 'CLEAN' : (o === 'expired' ? 'BLOCKED' : 'SUSPECT');
+  document.getElementById('snipe-list').innerHTML = targets.map(t => `
+    <div class="feed-item">
+      <div>
+        <span class="badge ${outcomeBadge(t.outcome)}">${t.outcome || 'pendente'}</span>
+        ${t.token_name} <span class="mono-dim">${t.platform || ''}</span>
+      </div>
+      <div class="mono-dim">conf=${t.confidence != null ? t.confidence.toFixed(2) : '--'}</div>
+    </div>
+  `).join('');
 }
 
 function renderTrades(trades) {
@@ -400,20 +461,25 @@ function renderConfig(cfg) {
 
 async function refresh() {
   try {
-    const [state, trades, positions, wallets, scamChecks, cfg] = await Promise.all([
+    const [state, trades, positions, wallets, scamChecks, cfg, researchRuns, snipeTargets] = await Promise.all([
       fetch('/api/state').then(r => r.json()),
       fetch('/api/trades?limit=40').then(r => r.json()),
       fetch('/api/positions').then(r => r.json()),
       fetch('/api/wallets?limit=100').then(r => r.json()),
       fetch('/api/scam_checks?limit=30').then(r => r.json()),
       fetch('/api/config').then(r => r.json()),
+      fetch('/api/research_runs?limit=20').then(r => r.json()),
+      fetch('/api/snipe_targets?limit=50').then(r => r.json()),
     ]);
     renderTiles(state);
+    renderBancas(state.bancas);
     renderTrades(trades);
     renderPositions(positions);
     renderWallets(wallets);
     renderScamChecks(scamChecks);
     renderConfig(cfg);
+    renderResearchRuns(researchRuns);
+    renderSnipeTargets(snipeTargets);
   } catch (e) {
     console.error('refresh failed', e);
   }
