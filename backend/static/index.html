@@ -196,6 +196,20 @@
   .empty { color: var(--dim); font-size: 12px; padding: 10px 0; }
   .mono-dim { color: var(--dim); }
   .scroll { max-height: 320px; overflow-y: auto; }
+
+  #alerts-banner { margin-bottom: 20px; display: flex; flex-direction: column; gap: 8px; }
+  .alert-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 2px solid var(--red);
+    background: rgba(255, 75, 110, 0.1);
+    animation: pulse-red 1.8s infinite;
+  }
+  .alert-item .kind { font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--red); margin-right: 8px; }
 </style>
 </head>
 <body>
@@ -210,6 +224,8 @@
     <button id="kill-btn" onclick="toggleKillSwitch()">CARREGANDO...</button>
   </div>
 </header>
+
+<div id="alerts-banner"></div>
 
 <div class="tiles" id="tiles"></div>
 
@@ -301,7 +317,7 @@ function renderTiles(state) {
     {label: 'Posições abertas', value: state.open_positions, cls: ''},
     {label: 'Trades totais', value: state.total_trades, cls: ''},
     {label: 'Carteiras (U/E)', value: `${state.urgente_count}/${state.emergentes_count}`, cls: ''},
-    {label: 'Pesquisas Claude Code', value: state.research_runs_total, cls: ''},
+    {label: 'Pesquisas Claude Code', value: `${state.research_runs_total} (${fmtUsd(state.claude_cost_total_usd)})`, cls: ''},
     {label: 'Snipe targets', value: `${state.snipe_targets_fired}/${state.snipe_targets_total} disparados`, cls: ''},
     {label: 'Scam: Blocked', value: state.scam_blocked, cls: 'blocked'},
     {label: 'Scam: Suspect', value: state.scam_suspect, cls: 'suspect'},
@@ -344,7 +360,7 @@ function renderResearchRuns(runs) {
         ${r.run_type} ${r.n_items != null ? `(${r.n_items} itens)` : ''}
         ${r.error_detail ? `<span class="mono-dim">${r.error_detail.slice(0,60)}</span>` : ''}
       </div>
-      <div class="mono-dim">${fmtTime(r.ts)} ${r.duration_seconds ? `· ${r.duration_seconds.toFixed(0)}s` : ''}</div>
+      <div class="mono-dim">${fmtTime(r.ts)} ${r.duration_seconds ? `· ${r.duration_seconds.toFixed(0)}s` : ''} ${r.cost_usd ? `· ${fmtUsd(r.cost_usd)}` : ''}</div>
     </div>
   `).join('');
 }
@@ -461,9 +477,28 @@ function renderConfig(cfg) {
   <div class="empty" style="margin-top:8px;">carteira "comprovada": PnL all-time &ge; ${fmtUsd(cfg.min_pnl_comprovado_usd)} e &ge; ${cfg.min_trades_comprovado} trades</div>`;
 }
 
+const ALERT_LABELS = {
+  session_dead: 'Sessão caiu',
+  empty_data: 'Leaderboard vazio',
+  llm_failed: 'Pesquisa Claude Code falhou',
+};
+
+function renderAlerts(openAlerts) {
+  if (!openAlerts.length) {
+    document.getElementById('alerts-banner').innerHTML = '';
+    return;
+  }
+  document.getElementById('alerts-banner').innerHTML = openAlerts.map(a => `
+    <div class="alert-item">
+      <div><span class="kind">⚠ ${ALERT_LABELS[a.kind] || a.kind}</span>${a.message}</div>
+      <div class="mono-dim">${fmtTime(a.created_at)}</div>
+    </div>
+  `).join('');
+}
+
 async function refresh() {
   try {
-    const [state, trades, positions, wallets, scamChecks, cfg, researchRuns, snipeTargets] = await Promise.all([
+    const [state, trades, positions, wallets, scamChecks, cfg, researchRuns, snipeTargets, openAlerts] = await Promise.all([
       fetch('/api/state').then(r => r.json()),
       fetch('/api/trades?limit=40').then(r => r.json()),
       fetch('/api/positions').then(r => r.json()),
@@ -472,6 +507,7 @@ async function refresh() {
       fetch('/api/config').then(r => r.json()),
       fetch('/api/research_runs?limit=20').then(r => r.json()),
       fetch('/api/snipe_targets?limit=50').then(r => r.json()),
+      fetch('/api/alerts').then(r => r.json()),
     ]);
     renderTiles(state);
     renderBancas(state.bancas);
@@ -482,6 +518,7 @@ async function refresh() {
     renderConfig(cfg);
     renderResearchRuns(researchRuns);
     renderSnipeTargets(snipeTargets);
+    renderAlerts(openAlerts);
   } catch (e) {
     console.error('refresh failed', e);
   }

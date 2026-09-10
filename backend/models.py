@@ -179,6 +179,21 @@ class FictitiousWallet(Base):
     __table_args__ = (UniqueConstraint("category", "portfolio", name="uq_wallet_category_portfolio"),)
 
 
+class Alert(Base):
+    """Alerta ativo (PRD.md RF7): sessao caiu, coletor voltou vazio varias
+    vezes seguidas, ou um ciclo de LLM falhou. O modo de falha mais provavel
+    do sistema nao e crash - e rodar 'normal' devolvendo lixo por dias sem
+    ninguem notar (PRD.md RF7); isto existe pra isso nao acontecer caladamente."""
+
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)  # session_dead|empty_data|llm_failed
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class ResearchRun(Base):
     """Uma rodada de pesquisa via Claude Code (PRD.md secao 6) - portfolio
     (analisa sinais ja trackeados) ou snipe_discovery (caca lancamentos)."""
@@ -194,6 +209,7 @@ class ResearchRun(Base):
     status: Mapped[str] = mapped_column(String(16))  # ok|erro
     error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class SnipeTarget(Base):

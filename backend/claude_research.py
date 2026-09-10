@@ -161,7 +161,7 @@ def run_claude_task(prompt: str, json_schema: dict, timeout: float = None) -> di
         return {"status": "erro", "raw": raw_stdout, "parsed": None, "error_detail": "saida nao e JSON valido", "duration_seconds": duration}
 
     if envelope.get("is_error") or envelope.get("subtype") != "success":
-        return {"status": "erro", "raw": raw_stdout, "parsed": None, "error_detail": f"subtype={envelope.get('subtype')}", "duration_seconds": duration}
+        return {"status": "erro", "raw": raw_stdout, "parsed": None, "error_detail": f"subtype={envelope.get('subtype')}", "duration_seconds": duration, "cost_usd": envelope.get("total_cost_usd")}
 
     result_text = envelope.get("result", "")
     try:
@@ -169,7 +169,11 @@ def run_claude_task(prompt: str, json_schema: dict, timeout: float = None) -> di
     except (json.JSONDecodeError, TypeError):
         return {"status": "erro", "raw": raw_stdout, "parsed": None, "error_detail": "'result' nao e JSON valido apesar do --json-schema", "duration_seconds": duration}
 
-    return {"status": "ok", "raw": raw_stdout, "parsed": parsed, "error_detail": None, "duration_seconds": duration}
+    cost_usd = envelope.get("total_cost_usd")  # PRD.md RF11: logar custo desde o dia 1
+    return {
+        "status": "ok", "raw": raw_stdout, "parsed": parsed, "error_detail": None,
+        "duration_seconds": duration, "cost_usd": cost_usd,
+    }
 
 
 def should_run(session: Session, run_type: str) -> bool:
@@ -266,6 +270,7 @@ def run_portfolio_research(session: Session) -> ResearchRun:
         status=result["status"],
         error_detail=result["error_detail"],
         duration_seconds=result["duration_seconds"],
+        cost_usd=result.get("cost_usd"),
     )
     session.add(run)
     session.commit()
@@ -285,6 +290,7 @@ def run_snipe_discovery(session: Session) -> ResearchRun:
         status=result["status"],
         error_detail=result["error_detail"],
         duration_seconds=result["duration_seconds"],
+        cost_usd=result.get("cost_usd"),
     )
     session.add(run)
     session.commit()

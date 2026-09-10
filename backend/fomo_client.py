@@ -15,7 +15,7 @@ from .models import utcnow
 
 from playwright.sync_api import BrowserContext, Page, sync_playwright
 
-from . import config
+from . import config, secrets_crypto
 
 
 @contextmanager
@@ -30,8 +30,9 @@ def browser_context():
                 f"--window-size={config.BROWSER_VIEWPORT['width']},{config.BROWSER_VIEWPORT['height']}",
             ],
         )
+        state = secrets_crypto.load_storage_state()
         ctx = browser.new_context(
-            storage_state=config.STORAGE_STATE_PATH,
+            storage_state=state,  # dict em memoria, nunca um caminho de arquivo em texto puro (ADR 021)
             viewport=config.BROWSER_VIEWPORT,
         )
         try:

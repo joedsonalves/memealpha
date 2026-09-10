@@ -10,10 +10,12 @@ import os
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func
 
 from . import config
 from .db import get_session, init_db
 from .models import (
+    Alert,
     FictitiousWallet,
     Position,
     ResearchRun,
@@ -62,8 +64,10 @@ def get_state():
         scam_suspect = session.query(ScamCheck).filter_by(verdict="SUSPECT").count()
         scam_clean = session.query(ScamCheck).filter_by(verdict="CLEAN").count()
         research_runs_total = session.query(ResearchRun).count()
+        claude_cost_total_usd = session.query(func.sum(ResearchRun.cost_usd)).scalar() or 0.0
         snipe_targets_total = session.query(SnipeTarget).count()
         snipe_targets_fired = session.query(SnipeTarget).filter_by(outcome="fired").count()
+        alerts_open = session.query(Alert).filter(Alert.resolved_at.is_(None)).count()
 
         return {
             "bancas": bancas,
@@ -80,8 +84,10 @@ def get_state():
             "scam_suspect": scam_suspect,
             "scam_clean": scam_clean,
             "research_runs_total": research_runs_total,
+            "claude_cost_total_usd": claude_cost_total_usd,
             "snipe_targets_total": snipe_targets_total,
             "snipe_targets_fired": snipe_targets_fired,
+            "alerts_open": alerts_open,
             "kill_switch": os.path.exists(config.KILL_SWITCH_PATH),
         }
     finally:
@@ -199,6 +205,7 @@ def get_research_runs(limit: int = 20):
                 "status": r.status,
                 "error_detail": r.error_detail,
                 "duration_seconds": r.duration_seconds,
+                "cost_usd": r.cost_usd,
                 "n_items": len(r.structured_output) if isinstance(r.structured_output, list) else None,
             }
             for r in runs
@@ -263,6 +270,32 @@ def get_config():
         "min_pnl_comprovado_usd": config.CATEGORIA_MIN_PNL_USD,
         "min_trades_comprovado": config.CATEGORIA_MIN_TRADES,
     }
+
+
+@app.get("/api/alerts")
+def get_alerts():
+    """So os alertas em aberto - PRD.md RF7. O dashboard usa isto pro banner;
+    historico de alertas ja resolvidos fica so no banco, sem endpoint proprio
+    ainda (nao houve necessidade ate agora)."""
+    session = get_session()
+    try:
+        open_alerts = (
+            session.query(Alert)
+            .filter(Alert.resolved_at.is_(None))
+            .order_by(Alert.created_at.desc())
+            .all()
+        )
+        return [
+            {
+                "id": a.id,
+                "kind": a.kind,
+                "message": a.message,
+                "created_at": a.created_at.isoformat(),
+            }
+            for a in open_alerts
+        ]
+    finally:
+        session.close()
 
 
 @app.post("/api/kill-switch/on")
