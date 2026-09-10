@@ -354,9 +354,14 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
 > segundo sniper "Relâmpago") implementada em `backend/claude_research.py` - ver
 > `MemeAlpha-Vault/decisoes/ADR 018` e `ADR 020`. Porta B do Scam Gate, segredos cifrados em
 > repouso, alerta ativo (sessão morta/dado vazio/LLM falhando) e custo real do Claude Code também
-> fechados - ver `MemeAlpha-Vault/decisoes/ADR 021`. Falta: Fase 0 empírica completa e os gates de
-> saída (volume de trades, dias estáveis) de todas as fases - ninguém foi medido ainda, só
-> construído e operado por poucos dias.
+> fechados - ver `MemeAlpha-Vault/decisoes/ADR 021`. Baseline duplo por trade, gate de validação
+> automático (§10), `config_versions` rastreável e comparação Portfolio A vs B também fechados -
+> ver `MemeAlpha-Vault/decisoes/ADR 022`; o painel de honestidade estatística e a timeline
+> auditável expansível (§9) existem na versão funcional, não na versão visual ambiciosa desenhada
+> (radar de consenso orbitando, curvas de equity A/B desenhadas, Snipe Hunt Board com taxa de
+> acerto por fonte continuam não construídos - ver ADR 022 "o que ficou de fora"). Falta: Fase 0
+> empírica completa e os gates de saída (volume de trades, dias estáveis) de todas as fases -
+> ninguém foi medido ainda, só construído e operado por poucos dias.
 
 | Fase | Entrega | Gate de saída |
 |---|---|---|

@@ -12,10 +12,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 
-from . import config
+from . import config, validation
 from .db import get_session, init_db
 from .models import (
     Alert,
+    Baseline,
+    ConfigVersion,
     FictitiousWallet,
     Position,
     ResearchRun,
@@ -96,12 +98,23 @@ def get_state():
 
 @app.get("/api/trades")
 def get_trades(limit: int = 50):
+    """Cada trade ja carrega a baseline (se fechado) e a config_version - o
+    "expandir para ver tudo" da timeline auditavel (PRD.md secao 9) sem
+    precisar de outro endpoint por trade: o resto do detalhe (categoria,
+    carteira/sinal, veredito do Scam Gate, justificativa da LLM) ja mora em
+    `reason`, montado no momento da execucao (ver backend/runner.py)."""
     session = get_session()
     try:
         trades = session.query(Trade).order_by(Trade.ts_fill.desc()).limit(limit).all()
         out = []
         for t in trades:
             token = session.query(Token).filter_by(id=t.token_id).one()
+            baseline = session.query(Baseline).filter_by(trade_id=t.id).one_or_none()
+            config_version = (
+                session.query(ConfigVersion).filter_by(id=t.config_version_id).one_or_none()
+                if t.config_version_id
+                else None
+            )
             out.append(
                 {
                     "id": t.id,
@@ -114,6 +127,17 @@ def get_trades(limit: int = 50):
                     "pnl_usd": t.pnl_usd,
                     "reason": t.reason,
                     "token": _token_label(token),
+                    "config_version": config_version.name if config_version else None,
+                    "baseline": (
+                        {
+                            "buyhold_pnl_pct": baseline.buyhold_pnl_pct,
+                            "random_basket_pnl_pct": baseline.random_basket_pnl_pct,
+                            "random_basket_n": baseline.random_basket_n,
+                            "window_hours": baseline.window_hours,
+                        }
+                        if baseline
+                        else None
+                    ),
                 }
             )
         return out
@@ -294,6 +318,71 @@ def get_alerts():
             }
             for a in open_alerts
         ]
+    finally:
+        session.close()
+
+
+@app.get("/api/validation")
+def get_validation():
+    """Painel de honestidade estatistica (PRD.md secao 9 e 10) - por
+    categoria: N trades, win-rate, Sharpe, drawdown, se bate os dois
+    baselines, e se o gate de falsificacao automatica ja desligou a
+    categoria. `gate_met=false` e o estado normal no inicio - so vira
+    validavel com >= VALIDATION_GATE_MIN_TRADES trades fechados."""
+    session = get_session()
+    try:
+        return [
+            {**validation.compute_category_metrics(session, cat), "disabled": validation.category_gate_disabled(session, cat)}
+            for cat in validation.CATEGORIES
+        ]
+    finally:
+        session.close()
+
+
+@app.get("/api/config_versions")
+def get_config_versions(limit: int = 20):
+    session = get_session()
+    try:
+        versions = session.query(ConfigVersion).order_by(ConfigVersion.id.desc()).limit(limit).all()
+        return [
+            {
+                "id": v.id,
+                "name": v.name,
+                "active_from": v.active_from.isoformat(),
+                "notes": v.notes,
+            }
+            for v in versions
+        ]
+    finally:
+        session.close()
+
+
+@app.get("/api/portfolio_comparison")
+def get_portfolio_comparison():
+    """Item 8 do raio-X do ADR 021: compara Portfolio A (sinal puro) vs B
+    (sinal + Claude Code) por categoria - responde "a LLM ajudou ou
+    atrapalhou?" em vez de deixar os dois numeros soltos em bancas separadas."""
+    session = get_session()
+    try:
+        out = []
+        for cat in ["urgente", "emergentes", "cruzamento"]:
+            row = {"category": cat}
+            for portfolio in ("A", "B"):
+                sells = (
+                    session.query(Trade)
+                    .filter_by(category=cat, portfolio=portfolio, side="sell")
+                    .all()
+                )
+                n = len(sells)
+                net_pnl = sum(t.pnl_usd or 0.0 for t in sells)
+                wins = sum(1 for t in sells if (t.pnl_usd or 0.0) > 0)
+                row[portfolio] = {
+                    "n_trades": n,
+                    "net_pnl_usd": net_pnl,
+                    "win_rate": (wins / n) if n else None,
+                }
+            out.append(row)
+        return out
     finally:
         session.close()
 

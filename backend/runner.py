@@ -13,9 +13,28 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import alerts, claude_research, config, fomo_client, scam_gate, signal_engine, simulation, token_filter
+from . import (
+    alerts,
+    claude_research,
+    config,
+    config_versioning,
+    fomo_client,
+    scam_gate,
+    signal_engine,
+    simulation,
+    token_filter,
+    validation,
+)
 from .db import get_session, init_db
 from .models import Position, ScamCheck, SnipeTarget, Token, TokenSnapshot, Wallet, WalletAction, utcnow
+
+# Config version ativa do ciclo em curso - setada uma vez no topo de
+# run_cycle() e lida por try_execute_buy(). Global de proposito (mesmo
+# padrao de _consecutive_empty_leaderboard abaixo): o runner e sincrono, um
+# ciclo de cada vez, e passar isso como parametro em toda a cadeia de
+# chamadas (try_execute_buy, execute_relampago_flip, check_snipe_triggers,
+# process_portfolio_research) so adicionaria ruido sem ganho real.
+_current_config_version_id: int | None = None
 
 
 def kill_switch_active() -> bool:
@@ -169,6 +188,10 @@ def try_execute_buy(
         _log(f"  [{tag}] kill switch ativo - nenhuma compra nova ate ser desligado na GUI.")
         return
 
+    if validation.category_gate_disabled(session, category):
+        _log(f"  [{tag}] categoria desligada pelo gate de validacao (PRD.md secao 10) - so registrando, sem compra nova.")
+        return
+
     # Filtro de memecoin primeiro - mais barato que checar posicao (DB) e
     # MUITO mais barato que buscar snapshot/Scam Gate (rede). O MemeAlpha
     # tradeia memecoin, nao ETH/stablecoin/acao tokenizada so porque uma
@@ -232,6 +255,7 @@ def try_execute_buy(
         scam_check_id=scam_check.id,
         portfolio=portfolio,
         research_run_id=research_run_id,
+        config_version_id=_current_config_version_id,
     )
     if trade:
         _log(f"  [{tag}] COMPRA simulada: ${trade.size_usd:.2f} @ ${trade.fill_price_usd:.6f} ({gate['verdict']})")
@@ -488,10 +512,14 @@ _consecutive_empty_leaderboard = 0  # estado do processo, nao persiste entre rei
 
 
 def run_cycle() -> None:
-    global _consecutive_empty_leaderboard
+    global _consecutive_empty_leaderboard, _current_config_version_id
     init_db()
     session = get_session()
     try:
+        _current_config_version_id = config_versioning.get_or_create_active_version(session).id
+        for cat in validation.CATEGORIES:
+            validation.check_and_apply_gate(session, cat)
+
         with fomo_client.browser_context() as ctx:
             probe = ctx.new_page()
             probe.goto(f"{config.FOMO_BASE_URL}/", wait_until="networkidle", timeout=30000)
