@@ -91,7 +91,9 @@ MAX_MEMECOIN_MARKET_CAP_USD = 2_000_000_000
 # LIGADAS (ao contrario do CLAUDE-CONCIL, que desliga de proposito) - aqui
 # a pesquisa de verdade na internet via Agent-Reach e o ponto todo.
 CLAUDE_MODEL = "sonnet"
-RESEARCH_INTERVAL_HOURS = 12  # 2x/dia
+# PRD.md descreve 2x/dia (12h); usuario pediu pra comecar em 1x/dia (24h) -
+# ajustavel depois que o custo/tempo real por rodada for medido. Ver ADR 018.
+RESEARCH_INTERVAL_HOURS = 24
 CLAUDE_TIMEOUT_SECONDS = 600  # pesquisa com ferramentas demora mais que geracao pura de texto
 CLAUDE_MAX_BUDGET_USD = 2.0  # teto de gasto por chamada, --max-budget-usd
 
