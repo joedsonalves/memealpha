@@ -7,6 +7,10 @@ set -e
 echo "== Agent-Reach (acesso a redes sociais/web para o Claude Code) =="
 pip install --quiet https://github.com/Panniantong/agent-reach/archive/main.zip
 agent-reach install --env=auto
+# pip install sozinho NAO basta - o Claude Code so descobre a ferramenta com
+# a Skill registrada (~/.claude/skills/agent-reach). Sem isso, claude_research.py
+# roda sem pesquisar nada (achado real, ver ADR 019).
+agent-reach skill --install
 agent-reach doctor
 
 echo

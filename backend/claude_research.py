@@ -50,38 +50,54 @@ def _neutral_cwd() -> str:
     return path
 
 
+# A API (via --json-schema) exige type:"object" no nivel superior - um
+# array solto da erro 400 ("tools.N.custom.input_schema.type: Input should
+# be 'object'"). Descoberto testando de verdade, nao documentado no --help.
+# Por isso embrulha a lista dentro de {"items": [...]}.
 PORTFOLIO_SCHEMA = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "properties": {
-            "contract_address": {"type": "string"},
-            "chain": {"type": "string"},
-            "action": {"type": "string", "enum": ["buy", "sell", "hold"]},
-            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            "justificativa": {"type": "string"},
-            "fontes": {"type": "array", "items": {"type": "string"}},
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "contract_address": {"type": "string"},
+                    "chain": {"type": "string"},
+                    "action": {"type": "string", "enum": ["buy", "sell", "hold"]},
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                    "justificativa": {"type": "string"},
+                    "fontes": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["contract_address", "chain", "action", "confidence", "justificativa"],
+            },
         },
-        "required": ["contract_address", "chain", "action", "confidence", "justificativa"],
     },
+    "required": ["items"],
 }
 
 SNIPE_SCHEMA = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "properties": {
-            "token_name": {"type": "string"},
-            "platform": {"type": "string"},
-            "expected_launch_description": {"type": "string"},
-            "requirements": {"type": "string"},
-            "contract_address_if_known": {"type": ["string", "null"]},
-            "chain_if_known": {"type": ["string", "null"]},
-            "discovery_source": {"type": "string"},
-            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "token_name": {"type": "string"},
+                    "platform": {"type": "string"},
+                    "expected_launch_description": {"type": "string"},
+                    "requirements": {"type": "string"},
+                    "contract_address_if_known": {"type": ["string", "null"]},
+                    "chain_if_known": {"type": ["string", "null"]},
+                    "discovery_source": {"type": "string"},
+                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                },
+                "required": ["token_name", "platform", "discovery_source", "confidence"],
+            },
         },
-        "required": ["token_name", "platform", "discovery_source", "confidence"],
     },
+    "required": ["items"],
 }
 
 
@@ -216,6 +232,16 @@ def build_snipe_discovery_prompt() -> str:
     ])
 
 
+def _items(parsed) -> list:
+    """--json-schema exige objeto no nivel superior (ver PORTFOLIO_SCHEMA);
+    o resultado de verdade vem embrulhado em {"items": [...]}."""
+    if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+        return parsed["items"]
+    if isinstance(parsed, list):  # defensivo, caso o formato mude de novo
+        return parsed
+    return []
+
+
 def run_portfolio_research(session: Session) -> ResearchRun:
     tokens = radar_tokens(session)
     prompt = build_portfolio_research_prompt(tokens)
@@ -225,7 +251,7 @@ def run_portfolio_research(session: Session) -> ResearchRun:
         run_type="portfolio",
         prompt_sent=prompt,
         raw_response=result["raw"],
-        structured_output=result["parsed"],
+        structured_output=_items(result["parsed"]) if result["status"] == "ok" else result["parsed"],
         status=result["status"],
         error_detail=result["error_detail"],
         duration_seconds=result["duration_seconds"],
@@ -238,12 +264,13 @@ def run_portfolio_research(session: Session) -> ResearchRun:
 def run_snipe_discovery(session: Session) -> ResearchRun:
     prompt = build_snipe_discovery_prompt()
     result = run_claude_task(prompt, SNIPE_SCHEMA)
+    items = _items(result["parsed"]) if result["status"] == "ok" else []
 
     run = ResearchRun(
         run_type="snipe_discovery",
         prompt_sent=prompt,
         raw_response=result["raw"],
-        structured_output=result["parsed"],
+        structured_output=items if result["status"] == "ok" else result["parsed"],
         status=result["status"],
         error_detail=result["error_detail"],
         duration_seconds=result["duration_seconds"],
@@ -251,8 +278,8 @@ def run_snipe_discovery(session: Session) -> ResearchRun:
     session.add(run)
     session.commit()
 
-    if result["status"] == "ok" and isinstance(result["parsed"], list):
-        for item in result["parsed"]:
+    if result["status"] == "ok":
+        for item in items:
             if not isinstance(item, dict):
                 continue
             confidence = item.get("confidence")
