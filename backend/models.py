@@ -199,13 +199,22 @@ class ResearchRun(Base):
 class SnipeTarget(Base):
     """Candidato de sniping descoberto pelo Discovery (PRD.md secao 5).
     Token normalmente ainda nao tem contrato conhecido na descoberta - o
-    Trigger tenta resolver a cada ciclo (backend/runner.py::check_snipe_triggers)."""
+    Trigger tenta resolver a cada ciclo (backend/runner.py::check_snipe_triggers).
+
+    strategy distingue os dois snipers (ver ADR 020):
+    - 'sniping': o original - token ja lancado/lancando, compra ao resolver,
+      saida pelas regras normais de stop/take/time-stop (horas).
+    - 'relampago': token AINDA NAO lancado no momento da descoberta - compra
+      assim que resolver e VENDE quase no mesmo instante (minutos, nao
+      horas), pra pegar so o pump inicial do lancamento.
+    """
 
     __tablename__ = "snipe_targets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     token_name: Mapped[str] = mapped_column(String(128))
     platform: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    strategy: Mapped[str] = mapped_column(String(16), default="sniping")  # sniping|relampago
     expected_launch_description: Mapped[str | None] = mapped_column(Text, nullable=True)
     requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
     contract_address: Mapped[str | None] = mapped_column(String(128), nullable=True)

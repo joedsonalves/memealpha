@@ -86,6 +86,10 @@ SNIPE_SCHEMA = {
                 "properties": {
                     "token_name": {"type": "string"},
                     "platform": {"type": "string"},
+                    "already_launched": {
+                        "type": "boolean",
+                        "description": "true = o token ja esta negociando (mesmo que ha poucas horas); false = ainda NAO lancou, e uma expectativa de lancamento futuro",
+                    },
                     "expected_launch_description": {"type": "string"},
                     "requirements": {"type": "string"},
                     "contract_address_if_known": {"type": ["string", "null"]},
@@ -93,7 +97,7 @@ SNIPE_SCHEMA = {
                     "discovery_source": {"type": "string"},
                     "confidence": {"type": "number", "minimum": 0, "maximum": 1},
                 },
-                "required": ["token_name", "platform", "discovery_source", "confidence"],
+                "required": ["token_name", "platform", "already_launched", "discovery_source", "confidence"],
             },
         },
     },
@@ -218,10 +222,17 @@ def build_portfolio_research_prompt(tokens: list[Token]) -> str:
 def build_snipe_discovery_prompt() -> str:
     return "\n".join([
         "Voce e o cacador de sniping do MemeAlpha, um bot de trade de memecoins que opera em banca ficticia.",
+        "Existem DOIS tipos de alvo, e voce precisa marcar cada candidato corretamente em 'already_launched':",
         "",
-        "Pesquise na internet (Twitter/X, plataformas de lancamento de memecoin, Reddit) por lancamentos NOVOS",
-        "de memecoin com alto potencial - ainda nao lancados ou lancados nas ultimas horas - usando as",
-        "ferramentas disponiveis (Agent-Reach, se instalado, ou qualquer outra).",
+        "1. already_launched=false (\"Relampago\"): token que AINDA NAO lancou, com expectativa real de",
+        "   lancamento (data/janela, mesmo que aproximada). E o alvo mais valioso - o bot vai tentar comprar",
+        "   assim que lancar e vender quase no mesmo instante, pra pegar o pump inicial. So vale a pena se",
+        "   houver alguma janela de tempo identificavel, nao \"algum dia\".",
+        "2. already_launched=true (\"Sniping\"): token que ja esta negociando, mesmo que so ha poucas horas -",
+        "   ainda e cedo, mas a janela de \"comprar no exato lancamento\" ja passou.",
+        "",
+        "Pesquise na internet (Twitter/X, plataformas de lancamento de memecoin, Reddit) por lancamentos com",
+        "alto potencial usando as ferramentas disponiveis (Agent-Reach, se instalado, ou qualquer outra).",
         "",
         "Para cada candidato encontrado, descubra o que der: plataforma de lancamento, data/janela esperada,",
         "requisitos de participacao (allowlist, KYC, valor minimo, etc.), e o endereco de contrato SE ja",
@@ -291,10 +302,12 @@ def run_snipe_discovery(session: Session) -> ResearchRun:
             symbol_ok, _ = token_filter.is_probable_memecoin(token_name)
             if not symbol_ok:
                 continue
+            strategy = "relampago" if item.get("already_launched") is False else "sniping"
             session.add(
                 SnipeTarget(
                     token_name=token_name,
                     platform=item.get("platform"),
+                    strategy=strategy,
                     expected_launch_description=item.get("expected_launch_description"),
                     requirements=item.get("requirements"),
                     contract_address=item.get("contract_address_if_known"),

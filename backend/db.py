@@ -23,6 +23,7 @@ def init_db() -> None:
             ("emergentes", "A"), ("emergentes", "B"),
             ("cruzamento", "A"), ("cruzamento", "B"),
             ("sniping", "A"),
+            ("relampago", "A"),  # segundo sniper - compra e flip quase imediato, ver ADR 020
         ]
         for category, portfolio in combos:
             existing = (
