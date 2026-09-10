@@ -32,7 +32,7 @@ if errorlevel 1 (
     echo.
 )
 
-if not exist "%USERPROFILE%\.memealpha\secrets\fomo_storage_state.json" (
+if not exist "%USERPROFILE%\.memealpha\secrets\fomo_storage_state.enc" (
     echo  [AVISO] Sessao do fomo.family ainda nao configurada.
     echo          Veja o passo 2 do README.md antes de continuar - o bot
     echo          precisa de um login manual unico num Chrome dedicado.
