@@ -4,8 +4,10 @@ tags: [decisao]
 
 # ADR 006 — Onde o veredito do Conselho diverge do meu PRD (ainda sem decisão tomada)
 
-**Status:** registro de divergência, não decisão — fica para eu e o usuário resolvermos juntos
-antes de tocar em código. Veredito completo em
+**Status: incorporado ao `PRD.md` (v2)** — o usuário pediu para incorporar o veredito do Conselho
+depois de resolver a pergunta que travava tudo (ver
+[[ADR 007 - Confirmado que o fomo.family reflete dados on-chain reais]]). Este ADR fica como
+registro histórico da divergência original. Veredito completo em
 [[../sessoes/2026-09-10 - PRD MemeAlpha - veredito do Conselho]].
 
 O Conselho (rodado com as 5 personas + Presidente adaptados para cripto/finanças, sobre um
