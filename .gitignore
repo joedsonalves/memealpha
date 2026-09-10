@@ -1,0 +1,46 @@
+# Ferramenta de conselho: repositorio git proprio, nao faz parte deste repo
+CLAUDE-CONCIL/
+
+# Credenciais e sessao (cookies do fomo.family, bubblemaps, gmail de teste)
+.env
+.env.*
+!.env.example
+*.cookies.json
+cookies/
+**/storage-state.json
+**/*.session.json
+secrets/
+*.key
+*.pem
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+
+# Node / frontend
+node_modules/
+dist/
+.vite/
+
+# Playwright / navegador headless
+playwright-report/
+test-results/
+**/.playwright/
+**/browser-data/
+
+# Banca ficticia, logs e historico (dados gerados em runtime, nao versionados)
+data/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
