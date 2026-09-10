@@ -102,6 +102,18 @@ SNIPE_MAX_POSITION_PCT_OF_BANKROLL = 0.01  # teto 1% - INSUFFICIENT_HISTORY quas
 SNIPE_MIN_CONFIDENCE = 0.5  # abaixo disso o Discovery nao vira snipe_target
 SNIPE_TARGET_MAX_AGE_HOURS = 48  # sem resolver contrato depois disso, expira
 
+# --- Categoria Relampago (segundo sniper, ver ADR 020) ---
+# Token ainda NAO lancado na descoberta - compra assim que resolver e vende
+# quase no mesmo instante, pra pegar so o pump inicial. CHUTE INICIAL, ainda
+# mais especulativo que o sniping normal - por isso teto de posicao igual
+# ou menor, e a saida roda dentro da propria funcao de compra (nao espera o
+# proximo ciclo do loop, que seria devagar demais pro proposito).
+RELAMPAGO_MAX_POSITION_PCT_OF_BANKROLL = 0.01
+RELAMPAGO_MAX_HOLD_SECONDS = 300  # 5 min - depois disso vende de qualquer jeito
+RELAMPAGO_POLL_SECONDS = 15  # confere preco a cada 15s durante a janela
+RELAMPAGO_TAKE_PROFIT_PCT = 0.20  # vende ao primeiro +20% - e pra pegar o pump, nao segurar
+RELAMPAGO_STOP_LOSS_PCT = -0.15
+
 # --- Scam Gate ---
 SCAM_GATE_MIN_TOKEN_AGE_HOURS = 6  # abaixo disso: INSUFFICIENT_HISTORY
 SCAM_GATE_TOP10_SUSPECT_PCT = 40.0  # acima disso: SUSPECT

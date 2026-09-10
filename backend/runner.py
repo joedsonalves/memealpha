@@ -230,6 +230,10 @@ def check_exits(session, ctx) -> None:
         # de token recem-lancado e diferente). CHUTE INICIAL generoso so pra
         # nao deixar posicao aberta pra sempre.
         "sniping": (-0.60, 2.00, 72),
+        # rede de seguranca - execute_relampago_flip ja vende sozinho dentro
+        # da propria janela de observacao; isto so pega o caso raro de sobrar
+        # posicao aberta (ex.: crash no meio da janela).
+        "relampago": (config.RELAMPAGO_STOP_LOSS_PCT, config.RELAMPAGO_TAKE_PROFIT_PCT, 1),
     }
 
     now = utcnow()
@@ -369,7 +373,7 @@ def check_snipe_triggers(session, ctx) -> None:
     )
     if not pending:
         return
-    _log(f"Checando {len(pending)} alvos de sniping...")
+    _log(f"Checando {len(pending)} alvos de sniping/relampago...")
 
     now = utcnow()
     for target in pending:
@@ -390,10 +394,60 @@ def check_snipe_triggers(session, ctx) -> None:
             _log(f"  [sniping] '{target.token_name}' resolvido: {target.chain}/{target.contract_address[:10]}...")
 
         token = get_or_create_token(session, target.chain, target.contract_address, symbol=target.token_name)
-        try_execute_buy(session, ctx, token, "sniping", f"Snipe: {target.discovery_source or target.platform or ''}")
+        source = target.discovery_source or target.platform or ""
+        if target.strategy == "relampago":
+            execute_relampago_flip(session, ctx, token, f"Snipe Relampago: {source}")
+        else:
+            try_execute_buy(session, ctx, token, "sniping", f"Snipe: {source}")
         target.fired_at = now
         target.outcome = "fired"
         session.commit()
+
+
+def execute_relampago_flip(session, ctx, token: Token, reason: str) -> None:
+    """Segundo sniper (ADR 020): compra e tenta vender quase no mesmo
+    instante, pra pegar so o pump inicial de um lancamento. Ao contrario do
+    resto do runner, a janela de observacao roda AQUI DENTRO (bloqueando o
+    ciclo por ate RELAMPAGO_MAX_HOLD_SECONDS) - esperar o proximo ciclo do
+    loop (~10 min) seria devagar demais pro proposito. Se mais de um alvo
+    relampago disparar no mesmo ciclo, um espera o outro - aceito por ora."""
+    try_execute_buy(session, ctx, token, "relampago", reason)
+    position = simulation.get_open_position(session, token.id, "relampago", "A")
+    if position is None:
+        return  # nao comprou (bloqueado pelo Scam Gate, filtrado, banca insuficiente...)
+
+    _log(f"  [relampago] comprado, observando por ate {config.RELAMPAGO_MAX_HOLD_SECONDS}s pra vender...")
+    deadline = time.monotonic() + config.RELAMPAGO_MAX_HOLD_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(config.RELAMPAGO_POLL_SECONDS)
+        try:
+            snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+        except Exception as e:
+            _log(f"  [relampago] falhou snapshot durante a observacao: {e}")
+            continue
+        price = snapshot.get("price_usd")
+        if not price:
+            continue
+        change_pct = (price - position.avg_entry_price_usd) / position.avg_entry_price_usd
+        if change_pct >= config.RELAMPAGO_TAKE_PROFIT_PCT or change_pct <= config.RELAMPAGO_STOP_LOSS_PCT:
+            break
+
+    try:
+        snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+        price = snapshot.get("price_usd")
+    except Exception:
+        price = None
+
+    if not price:
+        _log("  [relampago] sem preco final pra vender - fica pro check_exits normal como rede de seguranca.")
+        return
+
+    trade = simulation.execute_simulated_sell(
+        session, token, "relampago", price, snapshot.get("liquidity_usd"),
+        "Flip relampago - fim da janela de observacao", portfolio="A",
+    )
+    if trade:
+        _log(f"  [relampago] VENDA (flip): pnl=${trade.pnl_usd:.2f}")
 
 
 def run_cycle() -> None:

@@ -216,6 +216,7 @@ def get_snipe_targets(limit: int = 50):
             {
                 "id": t.id,
                 "token_name": t.token_name,
+                "strategy": t.strategy,
                 "platform": t.platform,
                 "discovery_source": t.discovery_source,
                 "confidence": t.confidence,

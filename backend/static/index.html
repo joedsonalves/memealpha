@@ -187,6 +187,7 @@
   .tag.emergentes { background: rgba(75, 243, 255, 0.15); color: var(--cyan); }
   .tag.cruzamento { background: rgba(255, 194, 60, 0.15); color: var(--amber); }
   .tag.sniping { background: rgba(75, 243, 255, 0.15); color: var(--cyan); font-weight: 700; }
+  .tag.relampago { background: rgba(255, 194, 60, 0.22); color: var(--amber); font-weight: 700; }
   .badge { font-size: 10px; padding: 2px 7px; border-radius: 10px; letter-spacing: 1px; }
   .badge.BLOCKED { background: rgba(255,75,110,0.18); color: var(--red); }
   .badge.SUSPECT { background: rgba(255,194,60,0.18); color: var(--amber); }
@@ -317,7 +318,7 @@ function renderTiles(state) {
 }
 
 function renderBancas(bancas) {
-  const cats = ['urgente', 'emergentes', 'cruzamento', 'sniping'];
+  const cats = ['urgente', 'emergentes', 'cruzamento', 'sniping', 'relampago'];
   const rows = cats.map(cat => {
     const a = bancas[`${cat}:A`];
     const b = bancas[`${cat}:B`];
@@ -358,6 +359,7 @@ function renderSnipeTargets(targets) {
     <div class="feed-item">
       <div>
         <span class="badge ${outcomeBadge(t.outcome)}">${t.outcome || 'pendente'}</span>
+        <span class="tag ${t.strategy}">${t.strategy}</span>
         ${t.token_name} <span class="mono-dim">${t.platform || ''}</span>
       </div>
       <div class="mono-dim">conf=${t.confidence != null ? t.confidence.toFixed(2) : '--'}</div>
