@@ -51,6 +51,12 @@ nao esta logada").
 
 ### 3. Rodar
 
+**Opção rápida — Windows:** dê dois cliques em `start.bat`. Confere dependências (instala se
+faltar), avisa se a sessão do passo 2 ainda não foi feita, e sobe o loop de trading e o dashboard
+cada um na sua janela, abrindo o navegador sozinho.
+
+**Opção manual:**
+
 ```
 python -m backend.runner              # um ciclo e sai (bom pra testar)
 python -m backend.runner --loop 600   # loop continuo, ~10 min entre ciclos
