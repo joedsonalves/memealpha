@@ -128,6 +128,65 @@ def get_leaderboard(ctx: BrowserContext, limit: int = 150) -> list[dict]:
         page.close()
 
 
+# Cache de simbolo -> contrato resolvido via busca, valido durante o processo
+# (nao persiste entre execucoes do runner). Evita buscar de novo um simbolo
+# ja visto noutra carteira no mesmo ciclo - varios wallets costumam ter
+# comprado o mesmo token em alta.
+_symbol_search_cache: dict[str, tuple[str, str] | None] = {}
+
+
+def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
+    """Usa a busca global do site (input 'Search for tokens or traders...')
+    pra resolver um simbolo que nao apareceu nos links da propria pagina.
+    Setar .value direto e disparar 'click'/'type' simples nao funciona aqui -
+    o React so reage ao setter nativo + evento 'input' (testado manualmente
+    antes de escrever isto).
+
+    Risco aceito: colisao de ticker (Robinhood Chain e permissionless - ver
+    MemeAlpha-Vault/regras/Nunca identificar token por ticker) pode fazer a
+    busca devolver mais de um contrato pro mesmo simbolo. Se isso acontecer,
+    NAO resolve - ficar sem o sinal e mais seguro que arriscar o token
+    errado.
+    """
+    key = symbol.upper()
+    if key in _symbol_search_cache:
+        return _symbol_search_cache[key]
+
+    result = None
+    try:
+        input_el = page.locator('input[placeholder="Search for tokens or traders..."]').first
+        set_value_js = """(el, value) => {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+            setter.call(el, value);
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+        }"""
+        input_el.evaluate(set_value_js, symbol)
+        page.wait_for_timeout(1500)
+
+        matches = set()
+        for link in page.locator('a[href^="/tokens/"]').all():
+            href = link.get_attribute("href") or ""
+            parts = href.strip("/").split("/")
+            if len(parts) != 3:
+                continue
+            _, chain, address = parts
+            text = link.inner_text().strip()
+            first_line = text.split("\n")[0].strip() if text else ""
+            if first_line.upper() == key:
+                matches.add((chain, address))
+
+        input_el.evaluate(set_value_js, "")  # limpa pra nao atrapalhar leituras seguintes da pagina
+        page.wait_for_timeout(300)
+
+        if len(matches) == 1:
+            result = matches.pop()
+    except Exception:
+        result = None
+
+    _symbol_search_cache[key] = result
+    return result
+
+
 def get_wallet_profile(ctx: BrowserContext, handle: str) -> dict:
     """Navega ate o perfil e extrai seguidores, contagem de trades e o
     historico recente de swaps (best-effort - contrato so resolvido quando o
@@ -167,6 +226,8 @@ def get_wallet_profile(ctx: BrowserContext, handle: str) -> dict:
         swaps = _parse_swaps_section(body)
         for swap in swaps:
             resolved = symbol_to_token.get(swap["symbol_raw"])
+            if resolved is None:
+                resolved = _search_token_on_page(page, swap["symbol_raw"])
             if resolved:
                 swap["chain"], swap["contract_address"] = resolved
             else:
