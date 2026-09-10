@@ -7,6 +7,7 @@ funciona e headful com a janela fora da tela - ver ADR 010.
 """
 
 import re
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
@@ -161,7 +162,27 @@ def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
             el.dispatchEvent(new Event('input', {bubbles: true}));
         }"""
         input_el.evaluate(set_value_js, symbol)
-        page.wait_for_timeout(1500)
+
+        # poll em vez de dormir um tempo fixo - a maioria das buscas responde
+        # bem antes do teto, e isso e o que mais pesa no tempo de ciclo com
+        # muitos simbolos novos (ver ADR 014). Nao limpa o campo depois - o
+        # proximo simbolo buscado ja sobrescreve o valor.
+        deadline = time.monotonic() + 1.2
+        while time.monotonic() < deadline:
+            found = False
+            for link in page.locator('a[href^="/tokens/"]').all():
+                href = link.get_attribute("href") or ""
+                parts = href.strip("/").split("/")
+                if len(parts) != 3:
+                    continue
+                text = link.inner_text().strip()
+                first_line = text.split("\n")[0].strip() if text else ""
+                if first_line.upper() == key:
+                    found = True
+                    break
+            if found:
+                break
+            page.wait_for_timeout(150)
 
         matches = set()
         for link in page.locator('a[href^="/tokens/"]').all():
@@ -174,9 +195,6 @@ def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
             first_line = text.split("\n")[0].strip() if text else ""
             if first_line.upper() == key:
                 matches.add((chain, address))
-
-        input_el.evaluate(set_value_js, "")  # limpa pra nao atrapalhar leituras seguintes da pagina
-        page.wait_for_timeout(300)
 
         if len(matches) == 1:
             result = matches.pop()
