@@ -5,7 +5,7 @@ e portfolio (A = sinal puro, B = sinal + ajuste da LLM - ver ADR 018).
 
 from sqlalchemy.orm import Session
 
-from . import config
+from . import baselines, config
 from .models import FictitiousWallet, Position, Token, Trade, utcnow
 
 CATEGORY_MAX_POSITION_PCT = {
@@ -63,6 +63,7 @@ def execute_simulated_buy(
     scam_check_id: int | None,
     portfolio: str = "A",
     research_run_id: int | None = None,
+    config_version_id: int | None = None,
 ) -> Trade | None:
     wallet = get_fictitious_wallet(session, category, portfolio)
     size_usd = compute_position_size_usd(category, wallet.cash_usd, liquidity_usd)
@@ -89,6 +90,7 @@ def execute_simulated_buy(
         reason=reason,
         scam_check_id=scam_check_id,
         research_run_id=research_run_id,
+        config_version_id=config_version_id,
     )
     session.add(trade)
 
@@ -136,6 +138,9 @@ def execute_simulated_sell(
     pnl_usd = (fill_price - position.avg_entry_price_usd) * position.quantity
 
     now = utcnow()
+    entry_ts = position.opened_at
+    quantity = position.quantity
+
     trade = Trade(
         token_id=token.id,
         category=category,
@@ -143,7 +148,7 @@ def execute_simulated_sell(
         side="sell",
         ts_signal=now,
         ts_fill=now,
-        size_usd=position.quantity * fill_price,
+        size_usd=quantity * fill_price,
         modeled_slippage_pct=slippage_pct,
         fill_price_usd=fill_price,
         pnl_usd=pnl_usd,
@@ -153,11 +158,16 @@ def execute_simulated_sell(
     )
     session.add(trade)
 
-    wallet.cash_usd += position.quantity * fill_price
+    wallet.cash_usd += quantity * fill_price
     wallet.updated_at = now
 
     position.quantity = 0
     position.closed_at = now
 
     session.commit()
+
+    # baseline compara contra a MESMA janela que a posicao ficou aberta - so
+    # da pra calcular depois que trade.id existe (precisa do commit acima).
+    baselines.compute_and_record_baseline(session, trade, token.id, entry_ts, now)
+
     return trade

@@ -149,3 +149,12 @@ CONTRACT_CHECK_TIMEOUT_SECONDS = 10
 # honeypot.is marcar isHoneypot=true (token ainda "vendavel" mas drenando a
 # posicao na saida). CHUTE INICIAL - ver MemeAlpha-Vault/medicoes/.
 CONTRACT_CHECK_SELL_TAX_SUSPECT_PCT = 50.0
+
+# --- Baselines e gate de validacao (PRD.md secao 10) ---
+# tokens de comparacao sorteados por trade fechado pra formar a "cesta
+# aleatoria" - CHUTE INICIAL, limitado pelo que a gente ja tem TokenSnapshot
+# no periodo (nem sempre da pra formar a cesta cheia).
+BASELINE_RANDOM_BASKET_SIZE = 5
+# minimo de trades fechados por categoria antes do gate poder desligar algo -
+# PRD.md secao 10, escrito no codigo de proposito, nao no humor do momento.
+VALIDATION_GATE_MIN_TRADES = 100

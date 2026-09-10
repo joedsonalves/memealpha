@@ -161,6 +161,7 @@ class Trade(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     scam_check_id: Mapped[int | None] = mapped_column(ForeignKey("scam_checks.id"), nullable=True)
     research_run_id: Mapped[int | None] = mapped_column(ForeignKey("research_runs.id"), nullable=True)
+    config_version_id: Mapped[int | None] = mapped_column(ForeignKey("config_versions.id"), nullable=True)
 
 
 class FictitiousWallet(Base):
@@ -242,3 +243,54 @@ class SnipeTarget(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     fired_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)  # None|fired|expired
+
+
+class ConfigVersion(Base):
+    """PRD.md secao 8: todo Trade carrega qual versao de pesos/thresholds
+    estava ativa, pra "qual foi a melhor configuracao" ser respondivel
+    retroativamente sobre o dado bruto - sem isso e so opiniao. Gravada por
+    backend/config_versioning.py: uma linha nova so quando o snapshot dos
+    parametros de config.py muda de verdade (hash diferente do ultimo)."""
+
+    __tablename__ = "config_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(32))  # "v1", "v2", ...
+    snapshot_hash: Mapped[str] = mapped_column(String(64), index=True)
+    snapshot_json: Mapped[dict] = mapped_column(JSON)
+    active_from: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Baseline(Base):
+    """PRD.md secao 8 e 10: baseline duplo por trade fechado - buy-and-hold
+    do mesmo token na mesma janela (retorno puro do preco, sem a fricção de
+    slippage/fee nem a regra de saida do bot) e cesta aleatoria de outros
+    tokens trackeados na mesma janela (proxy de "mercado de memecoin
+    trending do dia", usando os TokenSnapshot que ja coletamos - ver ADR 021
+    item 1). Sem isso nao da pra saber se o bot bate o obvio."""
+
+    __tablename__ = "baselines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trade_id: Mapped[int] = mapped_column(ForeignKey("trades.id"), unique=True, index=True)
+    window_hours: Mapped[float] = mapped_column(Float)
+    buyhold_pnl_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    random_basket_pnl_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    random_basket_n: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CategoryGate(Base):
+    """PRD.md secao 10: 'falsificacao automatica' - com >= 100 trades
+    fechados numa categoria, se o Sharpe nao for consistentemente positivo E
+    o PnL nao superar as duas baselines, a categoria se desliga sozinha
+    (para de abrir posicao nova, continua so registrando) - escrito no
+    codigo, nao deixado ao humor do momento. Ver backend/validation.py."""
+
+    __tablename__ = "category_gates"
+
+    category: Mapped[str] = mapped_column(String(32), primary_key=True)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)

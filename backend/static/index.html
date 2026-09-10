@@ -210,6 +210,24 @@
     animation: pulse-red 1.8s infinite;
   }
   .alert-item .kind { font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--red); margin-right: 8px; }
+
+  .honesty-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .honesty-card { border: 1px solid var(--panel-border); border-radius: 6px; padding: 10px 12px; background: var(--overlay-subtle); }
+  .honesty-card .cat-name { font-weight: 700; letter-spacing: 1px; text-transform: uppercase; font-size: 12px; margin-bottom: 6px; }
+  .honesty-card .n-line { font-size: 11px; margin-bottom: 6px; }
+  .honesty-status { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; font-weight: 700; }
+  .honesty-status.insuficiente { background: rgba(255,194,60,0.18); color: var(--amber); }
+  .honesty-status.validado { background: rgba(51,255,156,0.18); color: var(--green); }
+  .honesty-status.desligada { background: rgba(255,75,110,0.18); color: var(--red); }
+  .honesty-card .metric-row { font-size: 11px; color: var(--dim); margin-top: 4px; }
+
+  .ab-table td.win { color: var(--green); }
+  .ab-table td.loss { color: var(--red); }
+
+  .feed-item { cursor: pointer; flex-direction: column; align-items: stretch; }
+  .feed-item .feed-item-top { display: flex; justify-content: space-between; gap: 10px; }
+  .feed-detail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--panel-border); font-size: 11.5px; color: var(--dim); }
+  .feed-detail b { color: var(--text); }
 </style>
 </head>
 <body>
@@ -232,6 +250,16 @@
 <div class="panel">
   <h2>Bancas ficticias <span class="mono-dim" style="font-weight:400;">(A = sinal puro, B = sinal + Claude Code)</span></h2>
   <div id="bancas-table"><div class="empty">carregando...</div></div>
+</div>
+
+<div class="panel">
+  <h2>Validação <span class="mono-dim" style="font-weight:400;">(painel de honestidade estatística — PRD.md secao 10, min. 100 trades por categoria)</span></h2>
+  <div class="honesty-grid" id="honesty-grid"><div class="empty">carregando...</div></div>
+</div>
+
+<div class="panel">
+  <h2>Portfolio A vs B <span class="mono-dim" style="font-weight:400;">(a pesquisa via Claude Code ajudou ou atrapalhou?)</span></h2>
+  <div id="ab-comparison-table"><div class="empty">carregando...</div></div>
 </div>
 
 <div class="grid">
@@ -394,18 +422,62 @@ function renderTrades(trades) {
     seenTradeIds.add(t.id);
     const sym = t.token.symbol || t.token.contract_address.slice(0, 8) + '...';
     const pnl = t.pnl_usd != null ? (t.pnl_usd >= 0 ? '+' : '') + fmtUsd(t.pnl_usd) : '';
-    return `<div class="feed-item ${t.side} ${isNew ? 'new' : ''}">
-      <div>
-        <span class="tag ${t.category}">${t.category}</span>
-        <strong>${t.side === 'buy' ? '▲ COMPRA' : '▼ VENDA'}</strong>
-        ${sym} <span class="mono-dim">${t.token.chain}</span>
+    const b = t.baseline;
+    const detailLines = [`<b>Motivo:</b> ${t.reason || '--'}`];
+    if (t.config_version) detailLines.push(`<b>Config:</b> ${t.config_version}`);
+    if (b) {
+      const bh = b.buyhold_pnl_pct != null ? b.buyhold_pnl_pct.toFixed(1) + '%' : '--';
+      const rb = b.random_basket_pnl_pct != null ? `${b.random_basket_pnl_pct.toFixed(1)}% (n=${b.random_basket_n})` : '--';
+      detailLines.push(`<b>Baseline:</b> buy-and-hold ${bh} · cesta aleatória ${rb} · janela ${b.window_hours.toFixed(1)}h`);
+    }
+    return `<div class="feed-item ${t.side} ${isNew ? 'new' : ''}" onclick="this.querySelector('.feed-detail').hidden = !this.querySelector('.feed-detail').hidden">
+      <div class="feed-item-top">
+        <div>
+          <span class="tag ${t.category}">${t.category}</span>
+          <strong>${t.side === 'buy' ? '▲ COMPRA' : '▼ VENDA'}</strong>
+          ${sym} <span class="mono-dim">${t.token.chain}</span>
+        </div>
+        <div>${fmtUsd(t.size_usd)} @ ${fmtPrice(t.fill_price_usd)} ${pnl ? '<b>' + pnl + '</b>' : ''}
+          <span class="mono-dim">${fmtTime(t.ts_fill)}</span>
+        </div>
       </div>
-      <div>${fmtUsd(t.size_usd)} @ ${fmtPrice(t.fill_price_usd)} ${pnl ? '<b>' + pnl + '</b>' : ''}
-        <span class="mono-dim">${fmtTime(t.ts_fill)}</span>
-      </div>
+      <div class="feed-detail" hidden>${detailLines.join('<br>')}</div>
     </div>`;
   }).join('');
   firstTradesLoad = false;
+}
+
+function renderHonesty(rows) {
+  document.getElementById('honesty-grid').innerHTML = rows.map(r => {
+    let statusClass, statusLabel;
+    if (r.disabled) { statusClass = 'desligada'; statusLabel = 'DESLIGADA'; }
+    else if (!r.gate_met) { statusClass = 'insuficiente'; statusLabel = `SEM VALIDADE (mín. 100)`; }
+    else { statusClass = r.beats_baselines && r.sharpe > 0 ? 'validado' : 'insuficiente'; statusLabel = r.beats_baselines && r.sharpe > 0 ? 'VALIDADA' : 'ABAIXO DO GATE'; }
+    const pct = (v) => v == null ? '--' : (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+    return `<div class="honesty-card">
+      <div class="cat-name">${CAT_LABELS[r.category] || r.category}</div>
+      <div class="n-line">N=${r.n_trades} trades <span class="honesty-status ${statusClass}">${statusLabel}</span></div>
+      <div class="metric-row">Retorno médio: ${pct(r.avg_pnl_pct)} · Win-rate: ${r.win_rate != null ? (r.win_rate * 100).toFixed(0) + '%' : '--'}</div>
+      <div class="metric-row">Sharpe: ${r.sharpe != null ? r.sharpe.toFixed(2) : '--'} · Drawdown máx.: ${r.max_drawdown_pct != null ? r.max_drawdown_pct.toFixed(1) + '%' : '--'}</div>
+      <div class="metric-row">vs. buy-hold: ${pct(r.avg_buyhold_pct)} · vs. cesta aleatória: ${pct(r.avg_random_basket_pct)}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderPortfolioComparison(rows) {
+  const fmtDelta = (a, b) => {
+    if (a == null || b == null) return '--';
+    const d = a - b;
+    return (d >= 0 ? '+' : '') + fmtUsd(d);
+  };
+  const rowsHtml = rows.map(r => `<tr>
+    <td><span class="tag ${r.category}">${r.category}</span></td>
+    <td class="${r.A.net_pnl_usd >= 0 ? 'win' : 'loss'} ab-table">${fmtUsd(r.A.net_pnl_usd)} <span class="mono-dim">(${r.A.n_trades})</span></td>
+    <td class="${r.B.net_pnl_usd >= 0 ? 'win' : 'loss'} ab-table">${fmtUsd(r.B.net_pnl_usd)} <span class="mono-dim">(${r.B.n_trades})</span></td>
+    <td class="mono-dim">${fmtDelta(r.B.net_pnl_usd, r.A.net_pnl_usd)}</td>
+  </tr>`).join('');
+  document.getElementById('ab-comparison-table').innerHTML =
+    `<table class="ab-table"><tr><th>Categoria</th><th>PnL A (n)</th><th>PnL B (n)</th><th>B − A</th></tr>${rowsHtml}</table>`;
 }
 
 function renderPositions(positions) {
@@ -481,7 +553,10 @@ const ALERT_LABELS = {
   session_dead: 'Sessão caiu',
   empty_data: 'Leaderboard vazio',
   llm_failed: 'Pesquisa Claude Code falhou',
+  category_disabled: 'Categoria desligada pelo gate',
 };
+
+const CAT_LABELS = { urgente: 'urgente', emergentes: 'emergentes', cruzamento: 'cruzamento', sniping: 'sniping', relampago: 'relâmpago' };
 
 function renderAlerts(openAlerts) {
   if (!openAlerts.length) {
@@ -498,7 +573,7 @@ function renderAlerts(openAlerts) {
 
 async function refresh() {
   try {
-    const [state, trades, positions, wallets, scamChecks, cfg, researchRuns, snipeTargets, openAlerts] = await Promise.all([
+    const [state, trades, positions, wallets, scamChecks, cfg, researchRuns, snipeTargets, openAlerts, honesty, abComparison] = await Promise.all([
       fetch('/api/state').then(r => r.json()),
       fetch('/api/trades?limit=40').then(r => r.json()),
       fetch('/api/positions').then(r => r.json()),
@@ -508,6 +583,8 @@ async function refresh() {
       fetch('/api/research_runs?limit=20').then(r => r.json()),
       fetch('/api/snipe_targets?limit=50').then(r => r.json()),
       fetch('/api/alerts').then(r => r.json()),
+      fetch('/api/validation').then(r => r.json()),
+      fetch('/api/portfolio_comparison').then(r => r.json()),
     ]);
     renderTiles(state);
     renderBancas(state.bancas);
@@ -519,6 +596,8 @@ async function refresh() {
     renderResearchRuns(researchRuns);
     renderSnipeTargets(snipeTargets);
     renderAlerts(openAlerts);
+    renderHonesty(honesty);
+    renderPortfolioComparison(abComparison);
   } catch (e) {
     console.error('refresh failed', e);
   }
