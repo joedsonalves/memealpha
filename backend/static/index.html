@@ -231,6 +231,10 @@
       <h2>Carteiras classificadas</h2>
       <div class="scroll" id="wallets-table"><div class="empty">nenhuma ainda</div></div>
     </div>
+    <div class="panel">
+      <h2>Targets configurados <span class="mono-dim" style="font-weight:400;">(so leitura por enquanto)</span></h2>
+      <div id="config-table"><div class="empty">carregando...</div></div>
+    </div>
   </div>
 </div>
 
@@ -372,20 +376,44 @@ function renderScamChecks(checks) {
   `).join('');
 }
 
+function renderConfig(cfg) {
+  const pct = (v) => v == null ? '--' : (v >= 0 ? '+' : '') + (v * 100).toFixed(0) + '%';
+  const rows = ['urgente', 'emergentes', 'cruzamento'].map(cat => {
+    const c = cfg[cat] || {};
+    const extra = cat === 'cruzamento'
+      ? `time-stop ${c.time_stop_hours}h &middot; m&iacute;n. ${c.min_wallets} carteiras`
+      : (cat === 'urgente' ? `min. ${c.min_followers.toLocaleString()} seguidores` : `max. ${c.max_followers} seguidores`);
+    return `<tr>
+      <td><span class="tag ${cat}">${cat}</span></td>
+      <td style="color:var(--green)">${pct(c.take_profit_pct)}</td>
+      <td style="color:var(--red)">${pct(c.stop_loss_pct)}</td>
+      <td>${(c.max_position_pct_of_bankroll * 100).toFixed(0)}% da banca</td>
+      <td class="mono-dim">${extra}</td>
+    </tr>`;
+  }).join('');
+  document.getElementById('config-table').innerHTML = `<table>
+    <tr><th>Categoria</th><th>Take-profit</th><th>Stop-loss</th><th>Tamanho máx.</th><th>Critério</th></tr>
+    ${rows}
+  </table>
+  <div class="empty" style="margin-top:8px;">carteira "comprovada": PnL all-time &ge; ${fmtUsd(cfg.min_pnl_comprovado_usd)} e &ge; ${cfg.min_trades_comprovado} trades</div>`;
+}
+
 async function refresh() {
   try {
-    const [state, trades, positions, wallets, scamChecks] = await Promise.all([
+    const [state, trades, positions, wallets, scamChecks, cfg] = await Promise.all([
       fetch('/api/state').then(r => r.json()),
       fetch('/api/trades?limit=40').then(r => r.json()),
       fetch('/api/positions').then(r => r.json()),
       fetch('/api/wallets?limit=100').then(r => r.json()),
       fetch('/api/scam_checks?limit=30').then(r => r.json()),
+      fetch('/api/config').then(r => r.json()),
     ]);
     renderTiles(state);
     renderTrades(trades);
     renderPositions(positions);
     renderWallets(wallets);
     renderScamChecks(scamChecks);
+    renderConfig(cfg);
   } catch (e) {
     console.error('refresh failed', e);
   }
