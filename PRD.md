@@ -47,7 +47,8 @@ também? A camada de pesquisa via Claude Code (2x/dia) melhora ou piora a decis�
 ## 2. As duas categorias de sinal de whale-tracking
 
 O tracking de baleias do fomo.family (contínuo, roda sozinho, sem depender de sessão de chat —
-ver §5) alimenta duas categorias de sinal distintas, com urgência e critérios diferentes:
+processo isolado, ver §11) alimenta duas categorias de sinal distintas, com urgência e critérios
+diferentes:
 
 ### 2.1 Categoria "Urgente" — carteira individual comprovadamente lucrativa
 
@@ -56,7 +57,7 @@ fomo.family, não só uma posição aberta bonita). Número de seguidores é **f
 no máximo como desempate ou contexto — nunca como gatilho por si só.
 
 Quando uma carteira que passa nesse critério compra um token:
-1. O bot prioriza a checagem anti-scam desse token (§3) o mais rápido possível — é uma corrida
+1. O bot prioriza a checagem anti-scam desse token (§4) o mais rápido possível — é uma corrida
    contra o tempo, porque quanto mais rápido confirmar que não é scam, melhor o preço de entrada
    (a lógica: se a carteira é lucrativa o suficiente para ter seguidores, outros também vão
    surfar o movimento dela, e quem entra achando mais cedo).
@@ -90,13 +91,26 @@ Gates duros antes de qualquer sinal desta categoria virar trade simulado:
 - Saídas: stop −35%, take-profit +80% (mais conservador que a categoria Urgente, por ser sinal
   agregado, menos "corrida"), time-stop 48h
 
-**As duas categorias rodam em paralelo, cada uma com seu próprio histórico** (ver §7), para poder
+**As duas categorias rodam em paralelo, cada uma com seu próprio histórico** (ver §8), para poder
 comparar depois qual tem melhor taxa de acerto — não é decisão de design travar uma como
 superior antes de medir.
 
-## 3. Scam Gate — duas portas, três estados, sempre por contrato
+## 3. Checagem de posição existente — antes de tudo, até antes do Scam Gate
 
-Nenhum sinal (Urgente ou Cruzamento) vira trade simulado sem passar por aqui.
+Antes de qualquer sinal (Urgente ou Cruzamento) seguir para a checagem anti-scam, o bot confere se
+a carteira simulada **já está posicionada naquele token** (por endereço de contrato — ver §4).
+Checagem barata, roda primeiro por ser mais rápida que consultar Bubblemaps/verificação de
+contrato: evita duplicar entrada numa posição já aberta e evita gastar tempo/checagem anti-scam
+num token que a resposta já é "não compra, já temos".
+
+Não impede reação a um novo sinal na mesma posição — só decide se o resultado é "entrar do zero",
+"ignorar" ou "ajustar posição existente" (reforçar/reduzir), em vez de tratar automaticamente
+como uma compra nova. O comportamento exato (ignorar vs. reforçar) é configurável por categoria.
+
+## 4. Scam Gate — duas portas, três estados, sempre por contrato
+
+Nenhum sinal (Urgente ou Cruzamento) que passar pela checagem de posição acima vira trade simulado
+sem passar por aqui.
 
 - **Porta A — Bubblemaps:** concentração de holders / clusters de carteiras conectadas.
 - **Porta B — Verificação de contrato:** honeypot check, sell tax, mint authority, LP lock/burn
@@ -114,9 +128,9 @@ e não audita tokens, então "BTC" ou "TRUMP" na plataforma não é o ativo real
 **Todo token rejeitado continua sendo trackeado por 7 dias**, resultado logado — sem isso é
 impossível saber se o filtro está barrando projeto legítimo ou deixando passar rug.
 
-## 4. Sniping — descoberta separada de gatilho
+## 5. Sniping — descoberta separada de gatilho
 
-Pesquisa 2x/dia via Claude Code (§5) não pode ser o que *dispara* a compra de um lançamento —
+Pesquisa 2x/dia via Claude Code (§6) não pode ser o que *dispara* a compra de um lançamento —
 lançamento se decide em blocos/minutos, não em ciclos de 12h. Duas peças separadas:
 
 - **Discovery (2x/dia, Claude Code):** encontra plataformas de lançamento, calendário, requisitos
@@ -131,7 +145,7 @@ lançamento se decide em blocos/minutos, não em ciclos de 12h. Duas peças sepa
   fill, e quanto do movimento de preço já tinha acontecido nesse intervalo — é o dado que diz se
   essa perna do produto tem chance real ou se chega estruturalmente atrasada.
 
-## 5. Pesquisa via Claude Code — 2x/dia, duas tarefas
+## 6. Pesquisa via Claude Code — 2x/dia, duas tarefas
 
 O backend abre `claude --dangerously-skip-permissions` como subprocesso (autorizado pelo usuário,
 mesmo padrão do SISYPHOS/ROLLOUTLOUD), duas vezes ao dia:
@@ -141,13 +155,13 @@ mesmo padrão do SISYPHOS/ROLLOUTLOUD), duas vezes ao dia:
    (`{token, ação, confiança, justificativa, fontes}`), nunca comando de execução direta; só pode
    opinar sobre tokens **já presentes no radar** (whitelist — fecha o vetor de prompt injection via
    resultado de busca malicioso); passa pelo mesmo Scam Gate.
-2. **Snipe Discovery** — ver §4.
+2. **Snipe Discovery** — ver §5.
 
 **A/B obrigatório:** cada categoria de sinal roda duas carteiras simuladas em paralelo —
 `sinal puro` vs. `sinal + ajuste da LLM` — para medir se a camada de pesquisa ajuda ou atrapalha,
 em vez de assumir que ajuda.
 
-## 6. Motor de simulação com slippage
+## 7. Motor de simulação com slippage
 
 A banca é fictícia, o preenchimento não pode ser otimista:
 
@@ -160,7 +174,7 @@ Tamanho da ordem como percentual da liquidez do pool (teto 1%) e da banca (teto 
 Cruzamento; teto menor, a definir na interface, na categoria Urgente — fonte única é mais
 arriscada que várias concordando).
 
-## 7. Dados, logs e métricas
+## 8. Dados, logs e métricas
 
 Cada decisão carrega qual categoria de sinal a originou (Urgente/Cruzamento), a carteira ou
 conjunto de carteiras envolvidas, o resultado do Scam Gate (inclusive os `BLOCKED`/`SUSPECT`,
@@ -206,7 +220,7 @@ baselines(id, decision_id, buyhold_same_token_pnl, random_basket_pnl, window)
 config_versions(id, name, weights_json, thresholds_json, active_from, active_to, notes)
 ```
 
-## 8. Interface
+## 9. Interface
 
 Visual futurista, comportamento incomum — cada elemento com função, não decoração:
 
@@ -224,13 +238,13 @@ Visual futurista, comportamento incomum — cada elemento com função, não dec
 - **Split A/B** — duas curvas de equity lado a lado, sinal puro vs. sinal+LLM, por categoria.
 - **Painel de honestidade estatística** — em vez de "94% de acerto", mostra permanentemente
   `N=37 trades · 12 dias · SEM VALIDADE ESTATÍSTICA (mín. 100)`; só fica verde quando os critérios
-  do §9 forem atingidos.
+  do §10 forem atingidos.
 - **Snipe Hunt Board** — alvos rankeados por fonte de descoberta, com taxa de acerto por fonte.
 - **Kill Switch global** sempre visível; pause por fonte/categoria; forçar research agora;
   reprocessar histórico com config atual; exportar dataset.
 - **Toggle de banca fictícia** permanente e impossível de ignorar.
 
-## 9. Gate de validação antes de capital real
+## 10. Gate de validação antes de capital real
 
 Definido agora, antes de rodar, para não virar racionalização depois de ver o resultado.
 
@@ -248,12 +262,12 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
   trade nas primeiras 4 semanas; chave privada em host separado, sem Claude Code, com limite de
   perda diária hard-coded. Faltando qualquer um, continua simulado — modo real é *outro PRD*.
 
-## 10. Arquitetura técnica (resumo)
+## 11. Arquitetura técnica (resumo)
 
 - **Backend:** Python (FastAPI). Playwright (Obscura como fallback se houver bloqueio por
   fingerprint/Cloudflare — não como default) para o navegador headless do tracking/checagem, com
   `storage_state` persistido e primeiro login em modo headful. Scheduler para as duas rodadas
-  diárias de Claude Code e para o Snipe Trigger contínuo. Postgres para o storage (schema §7).
+  diárias de Claude Code e para o Snipe Trigger contínuo. Postgres para o storage (schema §8).
 - **Frontend:** TypeScript + React.
 - **Isolamento de processos:** whale tracker, research orchestrator e snipe listener são processos
   separados — timeout/crash do Claude Code CLI não pode derrubar o tracking.
@@ -262,7 +276,7 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
   — o modo de falha mais provável não é crash, é rodar "normal" devolvendo lixo sem ninguém notar.
 - Nenhuma chave privada em nenhum host que rode Claude Code com skip-permissions.
 
-## 11. Fora de escopo (v1)
+## 12. Fora de escopo (v1)
 
 - Execução real de compra/venda ou conexão de carteira com fundos reais — outro PRD.
 - Ponderação do Signal Score por PnL da carteira como padrão (entra como `config_version`
@@ -272,27 +286,27 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
   (`sources`, `chain_id` no schema), plug adiado.
 - Mempool watching / MEV / múltiplos usuários.
 
-## 12. Riscos
+## 13. Riscos
 
 - **O sinal pode ser o próprio pump.** Leaderboard público de PnL cria incentivo para sinalizar
   compra e vender na força que a sinalização gera — e o site modela clãs nativamente, o que torna
   coordenação trivial.
 - **Impersonação de ticker (achado desta sessão).** Robinhood Chain é permissionless e não
-  auditada pela própria Robinhood — mitigado pela regra dura de identidade por contrato (§3).
-- **Fonte única e frágil.** Sem confirmação de API JSON documentada ainda (ver §13), mudança de
+  auditada pela própria Robinhood — mitigado pela regra dura de identidade por contrato (§4).
+- **Fonte única e frágil.** Sem confirmação de API JSON documentada ainda (ver §14), mudança de
   DOM ou anti-bot pode derrubar o produto sem erro fatal, só devolvendo dado velho.
-- **Simulação otimista** se o slippage/latência não forem modelados com rigor — endereçado em §6,
+- **Simulação otimista** se o slippage/latência não forem modelados com rigor — endereçado em §7,
   mas é o risco mais fácil de subestimar.
-- **Sniping estruturalmente tarde** frente a bots de mempool em milissegundos — o desenho em §4
+- **Sniping estruturalmente tarde** frente a bots de mempool em milissegundos — o desenho em §5
   existe para medir isso barato e matar a perna cedo, não para vencer a corrida.
 - **Prompt injection** via resultado de busca influenciando decisão financeira — mitigado por
-  whitelist de tokens e JSON estruturado (§5), não eliminado.
+  whitelist de tokens e JSON estruturado (§6), não eliminado.
 - **Conta Google de teste levar flag** por automação em horário fixo — aceitar reautenticação
   manual periódica, alertar quando a sessão morrer.
 - **Overfitting disfarçado de otimização** ao escolher config vencedora sobre janela curta de
-  mercado — mitigado pela exigência de ≥2 regimes no gate de validação (§9).
+  mercado — mitigado pela exigência de ≥2 regimes no gate de validação (§10).
 
-## 13. Perguntas em aberto
+## 14. Perguntas em aberto
 
 1. ~~O saldo do fomo.family é on-chain ou interno?~~ **Resolvida nesta sessão — é on-chain real**,
    ver §0 e `MemeAlpha-Vault/decisoes/ADR 007`.
@@ -304,11 +318,11 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
    meses — precisa de 48h de observação passiva.
 4. Bubblemaps v2 tem acesso programático estável e a que custo?
 5. Tamanho da banca fictícia inicial — precisa ser realista frente ao capital real futuro, senão
-   o dimensionamento relativo (§6) mente.
+   o dimensionamento relativo (§7) mente.
 6. Meta de ~100% de ganho na categoria Urgente: fica só como sugestão configurável, ou vira
    default testado desde o primeiro trade simulado?
 
-## 14. Roadmap
+## 15. Roadmap
 
 | Fase | Entrega | Gate de saída |
 |---|---|---|
@@ -316,4 +330,4 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
 | **1** | Whale Tracker + coleta bruta + Scam Gate (duas portas) + planilha de correlação, sem LLM, sem UI final, sem execução | Correlação sinal→preço existe, mesmo fraca, nas duas categorias |
 | **2** | Signal Score, simulação com slippage, carteiras A (categoria Urgente e Cruzamento), UI funcional (Timeline + painel de honestidade) | 40+ trades limpos por categoria, pipeline estável 7 dias |
 | **3** | Claude Code CLI 2x/dia, carteiras B, A/B ao vivo, snipe discovery + trigger, UI futurista completa | 100 trades por categoria, veredito sobre sinal puro / LLM / sniping |
-| **4** | PRD separado de capital real | Todos os critérios do §9 |
+| **4** | PRD separado de capital real | Todos os critérios do §10 |
