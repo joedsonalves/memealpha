@@ -26,6 +26,9 @@ node_modules/
 dist/
 .vite/
 
+# Repos de referencia vendorizados (recriados por scripts/setup-ferramentas-pesquisa.sh)
+vendor/
+
 # Playwright / navegador headless
 playwright-report/
 test-results/
