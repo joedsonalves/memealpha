@@ -119,11 +119,33 @@ SCAM_GATE_MIN_TOKEN_AGE_HOURS = 6  # abaixo disso: INSUFFICIENT_HISTORY
 SCAM_GATE_TOP10_SUSPECT_PCT = 40.0  # acima disso: SUSPECT
 SCAM_GATE_TOP10_BLOCKED_PCT = 70.0  # acima disso: BLOCKED
 
-# Porta B (honeypot/sell tax/contrato) ainda nao existe - ver scam_gate.py.
-# Sem ela o verdito nunca chega a CLEAN de verdade, so no maximo SUSPECT.
-# Bloquear SUSPECT tambem deixaria o pipeline inteiro sem operar (nunca
-# executaria trade nenhum) - como aqui e banca FICTICIA (risco real zero),
-# a politica v1 e: so BLOCKED impede o trade simulado; SUSPECT opera, mas
-# fica marcado no motivo do trade para analise. Isso MUDA quando dinheiro
-# real entrar em cena (PRD.md secao 9): ai sim exige CLEAN de verdade.
+# Bloquear SUSPECT deixaria o pipeline inteiro sem operar (nunca executaria
+# trade nenhum) - como aqui e banca FICTICIA (risco real zero), a politica v1
+# e: so BLOCKED impede o trade simulado; SUSPECT opera, mas fica marcado no
+# motivo do trade para analise. Isso MUDA quando dinheiro real entrar em cena
+# (PRD.md secao 9): ai sim exige CLEAN de verdade.
 SCAM_GATE_BLOCK_ONLY_ON_SIMULATION = True
+
+# --- Porta B do Scam Gate (verificacao de contrato, ver backend/contract_check.py) ---
+# honeypot.is so cobre um punhado de EVM chains - a Robinhood Chain (a mais
+# usada hoje pelo bot) NAO esta entre elas, confirmado testando na pratica
+# (chainID 4663 -> "Invalid chain"). Chain fora deste mapa reporta
+# NOT_AVAILABLE, nunca um veredito inventado - ver ADR 021.
+HONEYPOT_IS_CHAIN_IDS = {
+    "ethereum": 1,
+    "eth": 1,
+    "bsc": 56,
+    "bnb": 56,
+    "base": 8453,
+    "arbitrum": 42161,
+    "polygon": 137,
+    "avalanche": 43114,
+    "fantom": 250,
+}
+SOLANA_CHAIN_SLUGS = {"solana", "sol"}
+SOLANA_RPC_URL = "https://api.mainnet-beta.solana.com"
+CONTRACT_CHECK_TIMEOUT_SECONDS = 10
+# sell tax igual ou acima disso conta como red flag da Porta B, mesmo sem
+# honeypot.is marcar isHoneypot=true (token ainda "vendavel" mas drenando a
+# posicao na saida). CHUTE INICIAL - ver MemeAlpha-Vault/medicoes/.
+CONTRACT_CHECK_SELL_TAX_SUSPECT_PCT = 50.0

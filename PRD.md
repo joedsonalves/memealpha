@@ -350,10 +350,13 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
 ## 15. Roadmap
 
 > Status real (não o plano original): Fases 1 e 2 implementadas fora de ordem e em conjunto (ver
-> ADR 012, ADR 016), Fase 3 (Claude Code 2x/dia + A/B + sniping Discovery/Trigger) implementada em
-> `backend/claude_research.py` - ver `MemeAlpha-Vault/decisoes/ADR 018`. Faltam: Porta B do Scam
-> Gate (Fase 1), Fase 0 empírica completa, e os gates de saída (volume de trades, dias estáveis)
-> de todas as fases - ninguém foi medido ainda, só construído.
+> ADR 012, ADR 016), Fase 3 (Claude Code 1x/dia + A/B + sniping Discovery/Trigger, incluindo o
+> segundo sniper "Relâmpago") implementada em `backend/claude_research.py` - ver
+> `MemeAlpha-Vault/decisoes/ADR 018` e `ADR 020`. Porta B do Scam Gate, segredos cifrados em
+> repouso, alerta ativo (sessão morta/dado vazio/LLM falhando) e custo real do Claude Code também
+> fechados - ver `MemeAlpha-Vault/decisoes/ADR 021`. Falta: Fase 0 empírica completa e os gates de
+> saída (volume de trades, dias estáveis) de todas as fases - ninguém foi medido ainda, só
+> construído e operado por poucos dias.
 
 | Fase | Entrega | Gate de saída |
 |---|---|---|

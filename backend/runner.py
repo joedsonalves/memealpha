@@ -13,9 +13,9 @@ import time
 import traceback
 from datetime import datetime, timezone
 
-from . import claude_research, config, fomo_client, scam_gate, signal_engine, simulation, token_filter
+from . import alerts, claude_research, config, fomo_client, scam_gate, signal_engine, simulation, token_filter
 from .db import get_session, init_db
-from .models import Position, ScamCheck, SnipeTarget, Token, Wallet, WalletAction, utcnow
+from .models import Position, ScamCheck, SnipeTarget, Token, TokenSnapshot, Wallet, WalletAction, utcnow
 
 
 def kill_switch_active() -> bool:
@@ -25,6 +25,32 @@ def kill_switch_active() -> bool:
 def _log(msg: str) -> None:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     print(f"[{ts}] {msg}", flush=True)
+
+
+def fetch_and_record_snapshot(session, ctx, token: Token) -> dict:
+    """Le o snapshot do token E grava o dado bruto (PRD.md RF1: 'grava
+    sempre o dado bruto, mesmo quando nao ha trade' - e o dataset que
+    decide se o sinal e real ou nao). Levanta a mesma excecao de
+    fomo_client.get_token_snapshot - quem chama continua tratando erro de
+    rede como ja fazia, so ganha o registro historico de brinde."""
+    snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+    session.add(
+        TokenSnapshot(
+            token_id=token.id,
+            price_usd=snapshot.get("price_usd"),
+            market_cap_usd=snapshot.get("market_cap_usd"),
+            liquidity_usd=snapshot.get("liquidity_usd"),
+            holders=snapshot.get("holders"),
+            top10_pct=snapshot.get("top10_pct"),
+            buy_count=snapshot.get("buy_count"),
+            sell_count=snapshot.get("sell_count"),
+            distinct_buyers=snapshot.get("distinct_buyers"),
+            distinct_sellers=snapshot.get("distinct_sellers"),
+            raw_json=snapshot,
+        )
+    )
+    session.commit()
+    return snapshot
 
 
 def get_or_create_token(session, chain: str, contract_address: str, symbol: str | None = None) -> Token:
@@ -43,7 +69,7 @@ def get_or_create_token(session, chain: str, contract_address: str, symbol: str 
     return token
 
 
-def ingest_leaderboard_and_profiles(session, ctx) -> None:
+def ingest_leaderboard_and_profiles(session, ctx) -> int:
     _log("Lendo leaderboard...")
     leaderboard = fomo_client.get_leaderboard(ctx, limit=150)
     _log(f"Leaderboard: {len(leaderboard)} carteiras.")
@@ -132,6 +158,8 @@ def ingest_leaderboard_and_profiles(session, ctx) -> None:
         if wallet.category:
             _log(f"  @{handle}: classificada como '{wallet.category}' (seguidores={wallet.followers_count}).")
 
+    return len(leaderboard)
+
 
 def try_execute_buy(
     session, ctx, token: Token, category: str, reason: str, portfolio: str = "A", research_run_id: int | None = None
@@ -156,7 +184,7 @@ def try_execute_buy(
         return
 
     try:
-        snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+        snapshot = fetch_and_record_snapshot(session, ctx, token)
     except Exception as e:
         _log(f"  falhou snapshot do token {token.contract_address[:10]}...: {e}")
         return
@@ -240,7 +268,7 @@ def check_exits(session, ctx) -> None:
     for position in open_positions:
         token = session.query(Token).filter_by(id=position.token_id).one()
         try:
-            snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+            snapshot = fetch_and_record_snapshot(session, ctx, token)
         except Exception as e:
             _log(f"  falhou snapshot pra checar saida de {token.contract_address[:10]}...: {e}")
             continue
@@ -274,24 +302,26 @@ def check_exits(session, ctx) -> None:
                 _log(f"  [{position.category}/{position.portfolio}] VENDA simulada ({reason}): pnl=${trade.pnl_usd:.2f}")
 
 
-def process_portfolio_research(session, ctx) -> None:
+def process_portfolio_research(session, ctx):
     """RF5 (PRD.md secao 6): 2x/dia, analisa os tokens com posicao aberta
     (Portfolio A) e decide se a carteira B (sinal + LLM) compra/vende/segura.
     Nunca cria posicao em token fora da whitelist, mesmo que o Claude Code
-    sugira - fecha o vetor de prompt injection via resultado de busca."""
+    sugira - fecha o vetor de prompt injection via resultado de busca.
+    Retorna o ResearchRun se rodou (sucesso ou erro), None se pulou o ciclo
+    (should_run/sem radar)."""
     if not claude_research.should_run(session, "portfolio"):
-        return
+        return None
 
     radar = claude_research.radar_tokens(session)
     if not radar:
         _log("Pesquisa de portfolio: nada em posicao aberta ainda, pulando esta rodada.")
-        return
+        return None
 
     _log(f"Rodando pesquisa de portfolio via Claude Code ({len(radar)} tokens no radar)...")
     run = claude_research.run_portfolio_research(session)
     if run.status != "ok":
         _log(f"  pesquisa de portfolio falhou: {run.error_detail}")
-        return
+        return run
 
     radar_by_address = {t.contract_address: t for t in radar}
     for item in run.structured_output or []:
@@ -328,7 +358,7 @@ def process_portfolio_research(session, ctx) -> None:
             if pos_b is None:
                 continue
             try:
-                snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+                snapshot = fetch_and_record_snapshot(session, ctx, token)
             except Exception as e:
                 _log(f"  falhou snapshot pra venda sugerida pela LLM: {e}")
                 continue
@@ -343,19 +373,23 @@ def process_portfolio_research(session, ctx) -> None:
                 _log(f"  [{category}/B] VENDA simulada (research): pnl=${trade.pnl_usd:.2f}")
         # action == "hold": nao faz nada, de proposito
 
+    return run
 
-def process_snipe_discovery(session) -> None:
+
+def process_snipe_discovery(session):
     """RF6 (PRD.md secao 5): 2x/dia, caca lancamentos novos. So descobre e
-    registra snipe_targets - quem dispara a compra e check_snipe_triggers."""
+    registra snipe_targets - quem dispara a compra e check_snipe_triggers.
+    Retorna o ResearchRun se rodou, None se pulou (should_run)."""
     if not claude_research.should_run(session, "snipe_discovery"):
-        return
+        return None
     _log("Rodando caca de sniping via Claude Code...")
     run = claude_research.run_snipe_discovery(session)
     if run.status != "ok":
         _log(f"  snipe discovery falhou: {run.error_detail}")
-        return
+        return run
     n = len(run.structured_output or [])
     _log(f"  snipe discovery: {n} candidatos brutos, ver quantos viraram snipe_targets no dashboard.")
+    return run
 
 
 def check_snipe_triggers(session, ctx) -> None:
@@ -421,7 +455,7 @@ def execute_relampago_flip(session, ctx, token: Token, reason: str) -> None:
     while time.monotonic() < deadline:
         time.sleep(config.RELAMPAGO_POLL_SECONDS)
         try:
-            snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+            snapshot = fetch_and_record_snapshot(session, ctx, token)
         except Exception as e:
             _log(f"  [relampago] falhou snapshot durante a observacao: {e}")
             continue
@@ -433,7 +467,7 @@ def execute_relampago_flip(session, ctx, token: Token, reason: str) -> None:
             break
 
     try:
-        snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+        snapshot = fetch_and_record_snapshot(session, ctx, token)
         price = snapshot.get("price_usd")
     except Exception:
         price = None
@@ -450,7 +484,11 @@ def execute_relampago_flip(session, ctx, token: Token, reason: str) -> None:
         _log(f"  [relampago] VENDA (flip): pnl=${trade.pnl_usd:.2f}")
 
 
+_consecutive_empty_leaderboard = 0  # estado do processo, nao persiste entre reinicios - ver ADR 022
+
+
 def run_cycle() -> None:
+    global _consecutive_empty_leaderboard
     init_db()
     session = get_session()
     try:
@@ -460,11 +498,25 @@ def run_cycle() -> None:
             probe.wait_for_timeout(1500)
             if not fomo_client.is_logged_in(probe):
                 probe.close()
-                _log("ERRO: sessao do fomo.family nao esta logada. Rode o login manual de novo (ver ADR 010).")
+                msg = "Sessao do fomo.family nao esta logada. Refaca o login manual (ver ADR 010 / README passo 2)."
+                _log(f"ERRO: {msg}")
+                alerts.raise_alert(session, "session_dead", msg)
                 return
             probe.close()
+            alerts.resolve_alert(session, "session_dead")
 
-            ingest_leaderboard_and_profiles(session, ctx)
+            leaderboard_count = ingest_leaderboard_and_profiles(session, ctx)
+            if leaderboard_count == 0:
+                _consecutive_empty_leaderboard += 1
+            else:
+                _consecutive_empty_leaderboard = 0
+            if _consecutive_empty_leaderboard >= 3:
+                alerts.raise_alert(
+                    session, "empty_data",
+                    f"Leaderboard voltou vazio {_consecutive_empty_leaderboard} ciclos seguidos - o site pode ter mudado ou a sessao esta com problema.",
+                )
+            elif _consecutive_empty_leaderboard == 0:
+                alerts.resolve_alert(session, "empty_data")
 
             check_exits(session, ctx)
 
@@ -488,8 +540,17 @@ def run_cycle() -> None:
                 session.commit()
 
             check_snipe_triggers(session, ctx)
-            process_portfolio_research(session, ctx)
-            process_snipe_discovery(session)
+
+            portfolio_run = process_portfolio_research(session, ctx)
+            snipe_run = process_snipe_discovery(session)
+            # None = ciclo pulado (nao era hora / sem radar), nao mexe no alerta
+            # existente; so ok/erro decide o estado do alerta de falha do LLM.
+            failed_runs = [r for r in (portfolio_run, snipe_run) if r is not None and r.status == "erro"]
+            if failed_runs:
+                detalhe = "; ".join(f"{r.run_type}: {r.error_detail}" for r in failed_runs)
+                alerts.raise_alert(session, "llm_failed", f"Pesquisa via Claude Code falhou - {detalhe}")
+            elif any(r is not None and r.status == "ok" for r in (portfolio_run, snipe_run)):
+                alerts.resolve_alert(session, "llm_failed")
 
         _log("Ciclo concluido.")
     finally:

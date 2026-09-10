@@ -5,20 +5,21 @@ mas o mapa roda sobre uma API JSON de verdade (api.bubblemaps.io) - em vez de
 replicar a autenticacao, interceptamos a resposta que a propria pagina recebe
 (ver MemeAlpha-Vault/decisoes/ADR 011).
 
-Porta B (verificacao de contrato - honeypot/sell tax/mint authority/LP lock):
-AINDA NAO IMPLEMENTADA. Isso e uma limitacao real, nao cosmetica - por isso o
-verdito nunca sobe a CLEAN sem ela, so no maximo SUSPECT. Ver PRD.md secao 4:
-"sem essa porta o gate e teatro de seguranca".
+Porta B (verificacao de contrato - honeypot/sell tax/mint authority, ver
+backend/contract_check.py): implementada, mas com cobertura real e nao
+fabricada - honeypot.is nao cobre a Robinhood Chain (a mais usada hoje pelo
+bot), entao pra essa chain a Porta B devolve NOT_AVAILABLE e o veredito
+continua sem poder subir a CLEAN, exatamente como quando a porta nao existia.
+So chega a CLEAN de verdade quando as DUAS portas rodam com dado real. Ver
+MemeAlpha-Vault/decisoes/ADR 021.
 """
 
 import time
 
 from playwright.sync_api import BrowserContext
 
-from . import config
+from . import config, contract_check
 from .models import utcnow
-
-PORTA_B_IMPLEMENTADA = False
 
 
 def check_bubblemaps(ctx: BrowserContext, chain: str, contract_address: str) -> dict:
@@ -164,23 +165,42 @@ def evaluate(ctx: BrowserContext, chain: str, contract_address: str, token_age_h
     cluster_flag = bubblemaps["cluster_flag"]
 
     reasons = []
-    verdict = "SUSPECT"  # nunca CLEAN sem a Porta B - ver docstring do modulo
-    reasons.append("Porta B (verificacao de contrato) ainda nao implementada - veredito nunca sobe a CLEAN.")
+    porta_a_verdict = "CLEAN"
 
     if top10_pct is None:
+        porta_a_verdict = "SUSPECT"
         reasons.append("Nao foi possivel calcular concentracao dos top 10 holders a partir da resposta do Bubblemaps.")
     elif top10_pct >= config.SCAM_GATE_TOP10_BLOCKED_PCT:
-        verdict = "BLOCKED"
+        porta_a_verdict = "BLOCKED"
         reasons.append(f"Top 10 holders concentram {top10_pct:.1f}% do supply (limite de bloqueio: {config.SCAM_GATE_TOP10_BLOCKED_PCT}%).")
     elif top10_pct >= config.SCAM_GATE_TOP10_SUSPECT_PCT:
+        porta_a_verdict = "SUSPECT"
         reasons.append(f"Top 10 holders concentram {top10_pct:.1f}% do supply (limite de suspeita: {config.SCAM_GATE_TOP10_SUSPECT_PCT}%).")
     else:
         reasons.append(f"Top 10 holders concentram {top10_pct:.1f}% do supply - abaixo do limite de suspeita.")
 
     if cluster_flag:
         reasons.append("Bubblemaps reporta carteiras conectadas entre os holders (possivel bundle).")
-        if verdict != "BLOCKED":
-            verdict = "SUSPECT"
+        if porta_a_verdict != "BLOCKED":
+            porta_a_verdict = "SUSPECT"
+
+    porta_b = contract_check.evaluate(chain, contract_address)
+    if porta_b["status"] == "OK":
+        reasons.append(f"Porta B (contrato): {porta_b['reason']}")
+        porta_b_verdict = "BLOCKED" if porta_b["suspicious"] else "CLEAN"
+    else:  # NOT_AVAILABLE ou ERROR - nunca deixa o veredito subir a CLEAN sem dado real
+        motivo = "indisponivel para esta chain" if porta_b["status"] == "NOT_AVAILABLE" else "falhou nesta checagem"
+        reasons.append(f"Porta B (contrato) {motivo}: {porta_b['reason']} Veredito nao pode subir a CLEAN sem ela.")
+        porta_b_verdict = "SUSPECT"
+
+    # BLOCKED se qualquer porta bloquear; CLEAN so se as DUAS vierem limpas
+    # com dado real; SUSPECT em qualquer outro caso.
+    if porta_a_verdict == "BLOCKED" or porta_b_verdict == "BLOCKED":
+        verdict = "BLOCKED"
+    elif porta_a_verdict == "CLEAN" and porta_b_verdict == "CLEAN":
+        verdict = "CLEAN"
+    else:
+        verdict = "SUSPECT"
 
     return {
         "ts": ts,
@@ -189,5 +209,5 @@ def evaluate(ctx: BrowserContext, chain: str, contract_address: str, token_age_h
         "verdict": verdict,
         "insufficient_history": False,
         "reason": " ".join(reasons),
-        "raw_json": {"top10_pct": top10_pct, "cluster_flag": cluster_flag},
+        "raw_json": {"top10_pct": top10_pct, "cluster_flag": cluster_flag, "porta_b": porta_b},
     }

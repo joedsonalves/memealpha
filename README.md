@@ -36,17 +36,18 @@ essa janela e salve a sessão pro bot reaproveitar:
 ```
 python -c "
 from playwright.sync_api import sync_playwright
-import os
+from backend import secrets_crypto
 with sync_playwright() as p:
     ctx = p.chromium.launch_persistent_context(
-        os.path.expanduser('~/.memealpha/browser-profile'), channel='chrome', headless=False,
+        secrets_crypto.config.MEMEALPHA_HOME + '/browser-profile', channel='chrome', headless=False,
     )
-    ctx.storage_state(path=os.path.expanduser('~/.memealpha/secrets/fomo_storage_state.json'))
+    secrets_crypto.save_storage_state(ctx.storage_state())
     ctx.close()
 "
 ```
 
-Isso só precisa ser refeito quando a sessão expirar (o bot avisa no log: "sessao do fomo.family
+A sessão fica **cifrada em repouso** (`~/.memealpha/secrets/fomo_storage_state.enc`, nunca texto
+puro - ver `backend/secrets_crypto.py`). Isso só precisa ser refeito quando a sessão expirar (o bot avisa no log: "sessao do fomo.family
 nao esta logada").
 
 ### 3. Rodar
