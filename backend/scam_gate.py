@@ -11,11 +11,12 @@ verdito nunca sobe a CLEAN sem ela, so no maximo SUSPECT. Ver PRD.md secao 4:
 "sem essa porta o gate e teatro de seguranca".
 """
 
-from .models import utcnow
+import time
 
 from playwright.sync_api import BrowserContext
 
 from . import config
+from .models import utcnow
 
 PORTA_B_IMPLEMENTADA = False
 
@@ -40,12 +41,24 @@ def check_bubblemaps(ctx: BrowserContext, chain: str, contract_address: str) -> 
 
     page.on("response", on_response)
     try:
+        # NUNCA "networkidle" aqui: o mapa abre um canal de streaming do
+        # Firestore (firestore.googleapis.com/.../Listen/channel) que fica
+        # pendurado de proposito - a pagina nunca fica "idle" de verdade, e
+        # todo goto com wait_until="networkidle" estourava os 30s de timeout
+        # e devolvia {"erro": ...}. Isso derrubou a Porta A inteira: TODAS as
+        # checagens ate agora vieram SUSPECT sem dado nenhum, nunca BLOCKED,
+        # mesmo com tokens de concentracao altissima (achado real: um token
+        # com 93,5% nos top 10 holders passou como SUSPECT em vez de
+        # BLOCKED). "domcontentloaded" + polling pelas respostas capturadas
+        # e o fix.
         page.goto(
             f"{config.BUBBLEMAPS_BASE_URL}/map?address={contract_address}&chain={chain}",
-            wait_until="networkidle",
+            wait_until="domcontentloaded",
             timeout=30000,
         )
-        page.wait_for_timeout(4000)  # da tempo das chamadas assincronas responderem
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and "top_holders" not in captured:
+            page.wait_for_timeout(300)
     except Exception as e:
         return {"erro": str(e)}
     finally:
@@ -66,9 +79,12 @@ def check_bubblemaps(ctx: BrowserContext, chain: str, contract_address: str) -> 
 
 
 def _sum_top_n_pct(top_holders_payload, n: int) -> float | None:
-    """O formato exato do payload nao foi documentado antes de escrever isto -
-    tenta alguns formatos plausiveis; se nenhum bater, devolve None em vez de
-    inventar um numero (regra do Especialista em Dados do Conselho)."""
+    """Formato real, confirmado testando contra o token NET (ver
+    MemeAlpha-Vault/decisoes/ADR 015): lista de holders, cada um com
+    holder_data.share (fracao 0-1, holder #1 do NET tinha 0.909 = 91% -
+    concentracao real e alta, nao um artefato do parser). Mantem os formatos
+    antigos como fallback caso a API mude - devolve None em vez de inventar
+    numero se nada bater (regra do Especialista em Dados do Conselho)."""
     if isinstance(top_holders_payload, dict):
         holders = top_holders_payload.get("holders") or top_holders_payload.get("data")
     elif isinstance(top_holders_payload, list):
@@ -83,7 +99,14 @@ def _sum_top_n_pct(top_holders_payload, n: int) -> float | None:
     for h in holders[:n]:
         if not isinstance(h, dict):
             continue
-        for key in ("percentage", "percent", "pct", "share"):
+        holder_data = h.get("holder_data") if isinstance(h.get("holder_data"), dict) else {}
+        for key in ("share", "percentage", "percent", "pct"):
+            if key in holder_data:
+                try:
+                    pct_values.append(float(holder_data[key]))
+                except (TypeError, ValueError):
+                    pass
+                break
             if key in h:
                 try:
                     pct_values.append(float(h[key]))
