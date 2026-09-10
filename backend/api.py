@@ -176,6 +176,38 @@ def get_scam_checks(limit: int = 50):
         session.close()
 
 
+@app.get("/api/config")
+def get_config():
+    """Targets/limiares atuais por categoria - so leitura por enquanto (o
+    usuario pediu pra ver antes de editar; ajustar isso via UI e trabalho
+    futuro, ver PRD.md secao 14 e MemeAlpha-Vault/medicoes/)."""
+    return {
+        "urgente": {
+            "take_profit_pct": config.URGENTE_TAKE_PROFIT_PCT_DEFAULT,
+            "stop_loss_pct": config.URGENTE_STOP_LOSS_PCT,
+            "max_position_pct_of_bankroll": config.URGENTE_MAX_POSITION_PCT_OF_BANKROLL,
+            "min_followers": config.URGENTE_MIN_FOLLOWERS,
+        },
+        "emergentes": {
+            "take_profit_pct": config.EMERGENTE_TAKE_PROFIT_PCT_DEFAULT,
+            "stop_loss_pct": config.EMERGENTE_STOP_LOSS_PCT,
+            "max_position_pct_of_bankroll": config.EMERGENTE_MAX_POSITION_PCT_OF_BANKROLL,
+            "max_followers": config.EMERGENTE_MAX_FOLLOWERS,
+        },
+        "cruzamento": {
+            "take_profit_pct": config.CRUZAMENTO_TAKE_PROFIT_PCT,
+            "stop_loss_pct": config.CRUZAMENTO_STOP_LOSS_PCT,
+            "time_stop_hours": config.CRUZAMENTO_TIME_STOP_HOURS,
+            "max_position_pct_of_bankroll": config.CRUZAMENTO_MAX_POSITION_PCT_OF_BANKROLL,
+            "min_wallets": config.CRUZAMENTO_MIN_WALLETS,
+            "score_buy_threshold": config.CRUZAMENTO_SCORE_BUY_THRESHOLD,
+            "score_sell_threshold": config.CRUZAMENTO_SCORE_SELL_THRESHOLD,
+        },
+        "min_pnl_comprovado_usd": config.CATEGORIA_MIN_PNL_USD,
+        "min_trades_comprovado": config.CATEGORIA_MIN_TRADES,
+    }
+
+
 @app.post("/api/kill-switch/on")
 def kill_switch_on():
     os.makedirs(config.DATA_DIR, exist_ok=True)
