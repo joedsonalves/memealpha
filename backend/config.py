@@ -72,6 +72,11 @@ SIMULATED_FEE_PCT = 0.005
 # Pergunta em aberto no PRD (secao 14, item 5). Ponto de partida.
 FICTITIOUS_STARTING_CASH_USD = 10_000
 
+# --- Filtro de memecoin (backend/token_filter.py) ---
+# Nenhum memecoin de verdade chega nessa escala - acima disso e ativo
+# estabelecido/bridgeado (ETH, BTC, etc.), nao memecoin. CHUTE INICIAL.
+MAX_MEMECOIN_MARKET_CAP_USD = 2_000_000_000
+
 # --- Scam Gate ---
 SCAM_GATE_MIN_TOKEN_AGE_HOURS = 6  # abaixo disso: INSUFFICIENT_HISTORY
 SCAM_GATE_TOP10_SUSPECT_PCT = 40.0  # acima disso: SUSPECT
