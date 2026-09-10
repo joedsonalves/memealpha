@@ -1,6 +1,6 @@
 """Loop principal da Fase 1 (PRD.md secao 15): tracker + scam gate + checagem
-de posicao + simulacao, rodando sobre a banca ficticia. Sem LLM, sem sniping,
-sem UI - so o essencial pra comecar a operar e gerar historico de verdade.
+de posicao + simulacao, rodando sobre a banca ficticia. Sem LLM, sem sniping
+ainda - mas com dashboard (backend/api.py + backend/static/).
 
 Uso:
     python -m backend.runner              # um ciclo e sai
@@ -8,6 +8,7 @@ Uso:
 """
 
 import argparse
+import os
 import sys
 import time
 import traceback
@@ -16,6 +17,10 @@ from datetime import datetime, timezone
 from . import config, fomo_client, scam_gate, signal_engine, simulation, token_filter
 from .db import get_session, init_db
 from .models import Token, Wallet, WalletAction, utcnow
+
+
+def kill_switch_active() -> bool:
+    return os.path.exists(config.KILL_SWITCH_PATH)
 
 
 def _log(msg: str) -> None:
@@ -130,6 +135,10 @@ def ingest_leaderboard_and_profiles(session, ctx) -> None:
 
 
 def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> None:
+    if kill_switch_active():
+        _log(f"  [{category}] kill switch ativo - nenhuma compra nova ate ser desligado na GUI.")
+        return
+
     # Filtro de memecoin primeiro - mais barato que checar posicao (DB) e
     # MUITO mais barato que buscar snapshot/Scam Gate (rede). O MemeAlpha
     # tradeia memecoin, nao ETH/stablecoin/acao tokenizada so porque uma
