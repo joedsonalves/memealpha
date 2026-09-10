@@ -1,0 +1,72 @@
+@echo off
+chcp 65001 >nul
+setlocal EnableDelayedExpansion
+title MemeAlpha
+
+cd /d "%~dp0"
+
+set "API_PORT=8420"
+set "LOOP_SECONDS=600"
+
+echo.
+echo  ========================================
+echo    MemeAlpha
+echo  ========================================
+echo.
+
+REM --- Pre-requisitos -----------------------------------------------------
+
+where python >nul 2>nul
+if errorlevel 1 (
+    echo  [ERRO] "python" nao encontrado no PATH.
+    echo.
+    pause
+    exit /b 1
+)
+
+python -c "import playwright, sqlalchemy, fastapi, uvicorn" >nul 2>nul
+if errorlevel 1 (
+    echo  [AVISO] Dependencias nao instaladas. Rodando "pip install"...
+    python -m pip install playwright sqlalchemy fastapi uvicorn
+    python -m playwright install chromium
+    echo.
+)
+
+if not exist "%USERPROFILE%\.memealpha\secrets\fomo_storage_state.json" (
+    echo  [AVISO] Sessao do fomo.family ainda nao configurada.
+    echo          Veja o passo 2 do README.md antes de continuar - o bot
+    echo          precisa de um login manual unico num Chrome dedicado.
+    echo.
+    pause
+)
+
+REM --- Porta ----------------------------------------------------------------
+
+netstat -ano | findstr /r /c:":%API_PORT% .*LISTENING" >nul 2>nul
+if not errorlevel 1 (
+    echo  [AVISO] A porta %API_PORT% ja esta em uso - o dashboard pode ja
+    echo          estar rodando em outra janela.
+    echo.
+)
+
+REM --- Sobe o loop e o dashboard ---------------------------------------------
+
+echo  Loop de trading -^> ciclo a cada %LOOP_SECONDS%s (janela separada)
+start "MemeAlpha - Runner" cmd /k "cd /d "%~dp0" && python -m backend.runner --loop %LOOP_SECONDS%"
+
+timeout /t 3 /nobreak >nul
+
+echo  Dashboard        -^> http://localhost:%API_PORT%
+start "MemeAlpha - Dashboard" cmd /k "cd /d "%~dp0" && python -m backend.api"
+
+timeout /t 4 /nobreak >nul
+start "" "http://localhost:%API_PORT%"
+
+echo.
+echo  Pronto. O loop e o dashboard abriram em janelas separadas.
+echo  Para parar: feche as duas janelas, ou Ctrl+C em cada uma.
+echo  O kill switch do dashboard so pausa compras novas - pra parar de
+echo  coletar dado tambem, feche a janela do Runner.
+echo.
+timeout /t 6 /nobreak >nul
+exit /b 0
