@@ -1,35 +1,35 @@
 """Motor de simulacao (PRD.md secao 3 e 7): checagem de posicao existente,
-slippage modelado, execucao simulada contra a banca ficticia por categoria.
+slippage modelado, execucao simulada contra a banca ficticia por categoria
+e portfolio (A = sinal puro, B = sinal + ajuste da LLM - ver ADR 018).
 """
-
-from .models import utcnow
 
 from sqlalchemy.orm import Session
 
 from . import config
-from .models import FictitiousWallet, Position, Token, Trade
+from .models import FictitiousWallet, Position, Token, Trade, utcnow
 
 CATEGORY_MAX_POSITION_PCT = {
     "urgente": config.URGENTE_MAX_POSITION_PCT_OF_BANKROLL,
     "emergentes": config.EMERGENTE_MAX_POSITION_PCT_OF_BANKROLL,
     "cruzamento": config.CRUZAMENTO_MAX_POSITION_PCT_OF_BANKROLL,
+    "sniping": config.SNIPE_MAX_POSITION_PCT_OF_BANKROLL,
 }
 
 
-def get_open_position(session: Session, token_id: int, category: str) -> Position | None:
+def get_open_position(session: Session, token_id: int, category: str, portfolio: str = "A") -> Position | None:
     return (
         session.query(Position)
-        .filter_by(token_id=token_id, category=category)
+        .filter_by(token_id=token_id, category=category, portfolio=portfolio)
         .filter(Position.closed_at.is_(None))
         .one_or_none()
     )
 
 
-def check_existing_position(session: Session, token_id: int, category: str) -> str:
+def check_existing_position(session: Session, token_id: int, category: str, portfolio: str = "A") -> str:
     """PRD.md secao 3: roda ANTES do Scam Gate, por ser mais barata.
     Devolve 'entrar_do_zero' | 'ignorar' - v1 nao implementa reforcar/reduzir
     ainda (fica configuravel depois, PRD.md secao 3)."""
-    existing = get_open_position(session, token_id, category)
+    existing = get_open_position(session, token_id, category, portfolio)
     return "ignorar" if existing is not None else "entrar_do_zero"
 
 
@@ -48,9 +48,8 @@ def compute_position_size_usd(category: str, bankroll_usd: float, liquidity_usd:
     return max(0.0, max_by_bankroll)
 
 
-def get_fictitious_wallet(session: Session, category: str) -> FictitiousWallet:
-    wallet = session.query(FictitiousWallet).filter_by(category=category).one()
-    return wallet
+def get_fictitious_wallet(session: Session, category: str, portfolio: str = "A") -> FictitiousWallet:
+    return session.query(FictitiousWallet).filter_by(category=category, portfolio=portfolio).one()
 
 
 def execute_simulated_buy(
@@ -61,8 +60,10 @@ def execute_simulated_buy(
     liquidity_usd: float | None,
     reason: str,
     scam_check_id: int | None,
+    portfolio: str = "A",
+    research_run_id: int | None = None,
 ) -> Trade | None:
-    wallet = get_fictitious_wallet(session, category)
+    wallet = get_fictitious_wallet(session, category, portfolio)
     size_usd = compute_position_size_usd(category, wallet.cash_usd, liquidity_usd)
     if size_usd < 1.0:
         return None  # banca insuficiente ou liquidez baixa demais pra operar
@@ -75,6 +76,7 @@ def execute_simulated_buy(
     trade = Trade(
         token_id=token.id,
         category=category,
+        portfolio=portfolio,
         side="buy",
         ts_signal=now,
         ts_fill=now,
@@ -85,14 +87,16 @@ def execute_simulated_buy(
         is_simulated=True,
         reason=reason,
         scam_check_id=scam_check_id,
+        research_run_id=research_run_id,
     )
     session.add(trade)
 
-    position = get_open_position(session, token.id, category)
+    position = get_open_position(session, token.id, category, portfolio)
     if position is None:
         position = Position(
             token_id=token.id,
             category=category,
+            portfolio=portfolio,
             quantity=quantity,
             avg_entry_price_usd=fill_price,
             opened_at=now,
@@ -117,12 +121,13 @@ def execute_simulated_sell(
     price_usd: float,
     liquidity_usd: float | None,
     reason: str,
+    portfolio: str = "A",
 ) -> Trade | None:
-    position = get_open_position(session, token.id, category)
+    position = get_open_position(session, token.id, category, portfolio)
     if position is None or position.quantity <= 0:
         return None
 
-    wallet = get_fictitious_wallet(session, category)
+    wallet = get_fictitious_wallet(session, category, portfolio)
     size_usd = position.quantity * price_usd
     slippage_pct = compute_slippage_pct(size_usd, liquidity_usd)
     fill_price = price_usd * (1 - slippage_pct) * (1 - config.SIMULATED_FEE_PCT)
@@ -133,6 +138,7 @@ def execute_simulated_sell(
     trade = Trade(
         token_id=token.id,
         category=category,
+        portfolio=portfolio,
         side="sell",
         ts_signal=now,
         ts_fill=now,
