@@ -18,6 +18,14 @@ DATA_DIR = os.path.join(ROOT_DIR, "data")
 DB_PATH = os.path.join(DATA_DIR, "memealpha.db")
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 
+# Kill switch: presenca do arquivo pausa toda execucao simulada nova (o
+# runner continua coletando dado, so para de abrir posicao). A GUI liga/
+# desliga isso via API - ver backend/api.py.
+KILL_SWITCH_PATH = os.path.join(DATA_DIR, "kill_switch.flag")
+
+# Porta onde o dashboard/API sobe.
+API_PORT = 8420
+
 FOMO_BASE_URL = "https://fomo.family"
 BUBBLEMAPS_BASE_URL = "https://v2.bubblemaps.io"
 

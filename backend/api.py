@@ -1,0 +1,200 @@
+"""API + dashboard do MemeAlpha. So le o banco (o runner e quem escreve) e
+controla o kill switch por arquivo - ver backend/runner.py.
+
+Uso: python -m backend.api
+Abre http://localhost:8420
+"""
+
+import os
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config
+from .db import get_session, init_db
+from .models import (
+    FictitiousWallet,
+    Position,
+    ScamCheck,
+    Token,
+    Trade,
+    Wallet,
+    WalletAction,
+)
+
+app = FastAPI(title="MemeAlpha")
+
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+
+@app.on_event("startup")
+def _startup():
+    init_db()
+
+
+def _token_label(token: Token) -> dict:
+    return {
+        "chain": token.chain,
+        "contract_address": token.contract_address,
+        "symbol": token.symbol,
+    }
+
+
+@app.get("/api/state")
+def get_state():
+    session = get_session()
+    try:
+        bancas = {
+            w.category: w.cash_usd for w in session.query(FictitiousWallet).all()
+        }
+        open_positions = session.query(Position).filter(Position.closed_at.is_(None)).count()
+        total_trades = session.query(Trade).count()
+        classified_wallets = session.query(Wallet).filter(Wallet.category.isnot(None)).count()
+        urgente_count = session.query(Wallet).filter_by(category="urgente").count()
+        emergentes_count = session.query(Wallet).filter_by(category="emergentes").count()
+        total_actions = session.query(WalletAction).count()
+        resolved_actions = session.query(WalletAction).filter_by(resolved=True).count()
+        scam_checks_total = session.query(ScamCheck).count()
+        scam_blocked = session.query(ScamCheck).filter_by(verdict="BLOCKED").count()
+        scam_suspect = session.query(ScamCheck).filter_by(verdict="SUSPECT").count()
+        scam_clean = session.query(ScamCheck).filter_by(verdict="CLEAN").count()
+
+        return {
+            "bancas": bancas,
+            "open_positions": open_positions,
+            "total_trades": total_trades,
+            "classified_wallets": classified_wallets,
+            "urgente_count": urgente_count,
+            "emergentes_count": emergentes_count,
+            "cruzamento_count": 0,
+            "wallet_actions_total": total_actions,
+            "wallet_actions_resolved": resolved_actions,
+            "scam_checks_total": scam_checks_total,
+            "scam_blocked": scam_blocked,
+            "scam_suspect": scam_suspect,
+            "scam_clean": scam_clean,
+            "kill_switch": os.path.exists(config.KILL_SWITCH_PATH),
+        }
+    finally:
+        session.close()
+
+
+@app.get("/api/trades")
+def get_trades(limit: int = 50):
+    session = get_session()
+    try:
+        trades = session.query(Trade).order_by(Trade.ts_fill.desc()).limit(limit).all()
+        out = []
+        for t in trades:
+            token = session.query(Token).filter_by(id=t.token_id).one()
+            out.append(
+                {
+                    "id": t.id,
+                    "ts_fill": t.ts_fill.isoformat(),
+                    "category": t.category,
+                    "side": t.side,
+                    "size_usd": t.size_usd,
+                    "fill_price_usd": t.fill_price_usd,
+                    "pnl_usd": t.pnl_usd,
+                    "reason": t.reason,
+                    "token": _token_label(token),
+                }
+            )
+        return out
+    finally:
+        session.close()
+
+
+@app.get("/api/positions")
+def get_positions():
+    session = get_session()
+    try:
+        positions = session.query(Position).filter(Position.closed_at.is_(None)).all()
+        out = []
+        for p in positions:
+            token = session.query(Token).filter_by(id=p.token_id).one()
+            out.append(
+                {
+                    "category": p.category,
+                    "quantity": p.quantity,
+                    "avg_entry_price_usd": p.avg_entry_price_usd,
+                    "opened_at": p.opened_at.isoformat(),
+                    "token": _token_label(token),
+                }
+            )
+        return out
+    finally:
+        session.close()
+
+
+@app.get("/api/wallets")
+def get_wallets(limit: int = 200):
+    session = get_session()
+    try:
+        wallets = (
+            session.query(Wallet)
+            .filter(Wallet.category.isnot(None))
+            .order_by(Wallet.pnl_allzeit_usd.desc())
+            .limit(limit)
+            .all()
+        )
+        return [
+            {
+                "handle": w.handle,
+                "display_name": w.display_name,
+                "category": w.category,
+                "followers_count": w.followers_count,
+                "pnl_allzeit_usd": w.pnl_allzeit_usd,
+                "trades_count": w.trades_count,
+            }
+            for w in wallets
+        ]
+    finally:
+        session.close()
+
+
+@app.get("/api/scam_checks")
+def get_scam_checks(limit: int = 50):
+    session = get_session()
+    try:
+        checks = session.query(ScamCheck).order_by(ScamCheck.ts.desc()).limit(limit).all()
+        out = []
+        for c in checks:
+            token = session.query(Token).filter_by(id=c.token_id).one()
+            out.append(
+                {
+                    "ts": c.ts.isoformat(),
+                    "verdict": c.verdict,
+                    "top10_pct": c.top10_pct,
+                    "reason": c.reason,
+                    "token": _token_label(token),
+                }
+            )
+        return out
+    finally:
+        session.close()
+
+
+@app.post("/api/kill-switch/on")
+def kill_switch_on():
+    os.makedirs(config.DATA_DIR, exist_ok=True)
+    with open(config.KILL_SWITCH_PATH, "w") as f:
+        f.write("on")
+    return {"kill_switch": True}
+
+
+@app.post("/api/kill-switch/off")
+def kill_switch_off():
+    if os.path.exists(config.KILL_SWITCH_PATH):
+        os.remove(config.KILL_SWITCH_PATH)
+    return {"kill_switch": False}
+
+
+app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=config.API_PORT)

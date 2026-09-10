@@ -15,7 +15,7 @@ Repositório privado.
 ### 1. Dependências (uma vez só)
 
 ```
-pip install playwright sqlalchemy
+pip install playwright sqlalchemy fastapi uvicorn
 python -m playwright install chromium
 ```
 
@@ -54,8 +54,14 @@ nao esta logada").
 ```
 python -m backend.runner              # um ciclo e sai (bom pra testar)
 python -m backend.runner --loop 600   # loop continuo, ~10 min entre ciclos
-python -m backend.report              # ve o estado atual (bancas, posicoes, ultimos trades)
+python -m backend.report              # ve o estado atual em texto (bancas, posicoes, ultimos trades)
+python -m backend.api                 # dashboard visual em http://localhost:8420
 ```
+
+O dashboard (`backend/api.py` + `backend/static/index.html`) roda em paralelo ao runner - os dois
+só leem/escrevem o mesmo `data/memealpha.db`, nenhum depende do outro pra subir. Ele atualiza
+sozinho a cada poucos segundos e tem um botão de **kill switch** que pausa toda compra nova sem
+precisar matar o processo do runner (saídas por stop/take-profit continuam rodando).
 
 O banco (`data/memealpha.db`, SQLite) e os segredos (`~/.memealpha/`) não são versionados — cada
 máquina que rodar o bot monta o próprio estado. Apagar `data/memealpha.db` zera a banca fictícia e
