@@ -1,0 +1,170 @@
+"""Scam Gate (PRD.md secao 4): duas portas, tres estados, sempre por contrato.
+
+Porta A (Bubblemaps): concentracao de holders. Sem API publica documentada,
+mas o mapa roda sobre uma API JSON de verdade (api.bubblemaps.io) - em vez de
+replicar a autenticacao, interceptamos a resposta que a propria pagina recebe
+(ver MemeAlpha-Vault/decisoes/ADR 011).
+
+Porta B (verificacao de contrato - honeypot/sell tax/mint authority/LP lock):
+AINDA NAO IMPLEMENTADA. Isso e uma limitacao real, nao cosmetica - por isso o
+verdito nunca sobe a CLEAN sem ela, so no maximo SUSPECT. Ver PRD.md secao 4:
+"sem essa porta o gate e teatro de seguranca".
+"""
+
+from .models import utcnow
+
+from playwright.sync_api import BrowserContext
+
+from . import config
+
+PORTA_B_IMPLEMENTADA = False
+
+
+def check_bubblemaps(ctx: BrowserContext, chain: str, contract_address: str) -> dict:
+    """Retorna {top10_pct, cluster_flag, raw} ou {erro} se nao deu pra ler."""
+    page = ctx.new_page()
+    captured = {}
+
+    def on_response(response):
+        url = response.url
+        if "token-top-holders" in url and response.status == 200:
+            try:
+                captured["top_holders"] = response.json()
+            except Exception:
+                pass
+        if "relationships/subgraph" in url and response.status == 200:
+            try:
+                captured["subgraph"] = response.json()
+            except Exception:
+                pass
+
+    page.on("response", on_response)
+    try:
+        page.goto(
+            f"{config.BUBBLEMAPS_BASE_URL}/map?address={contract_address}&chain={chain}",
+            wait_until="networkidle",
+            timeout=30000,
+        )
+        page.wait_for_timeout(4000)  # da tempo das chamadas assincronas responderem
+    except Exception as e:
+        return {"erro": str(e)}
+    finally:
+        page.close()
+
+    if "top_holders" not in captured:
+        return {"erro": "sem resposta de token-top-holders"}
+
+    top_holders = captured["top_holders"]
+    top10_pct = _sum_top_n_pct(top_holders, n=10)
+    cluster_flag = _has_connected_cluster(captured.get("subgraph"))
+
+    return {
+        "top10_pct": top10_pct,
+        "cluster_flag": cluster_flag,
+        "raw": captured,
+    }
+
+
+def _sum_top_n_pct(top_holders_payload, n: int) -> float | None:
+    """O formato exato do payload nao foi documentado antes de escrever isto -
+    tenta alguns formatos plausiveis; se nenhum bater, devolve None em vez de
+    inventar um numero (regra do Especialista em Dados do Conselho)."""
+    if isinstance(top_holders_payload, dict):
+        holders = top_holders_payload.get("holders") or top_holders_payload.get("data")
+    elif isinstance(top_holders_payload, list):
+        holders = top_holders_payload
+    else:
+        holders = None
+
+    if not isinstance(holders, list):
+        return None
+
+    pct_values = []
+    for h in holders[:n]:
+        if not isinstance(h, dict):
+            continue
+        for key in ("percentage", "percent", "pct", "share"):
+            if key in h:
+                try:
+                    pct_values.append(float(h[key]))
+                except (TypeError, ValueError):
+                    pass
+                break
+
+    if not pct_values:
+        return None
+    total = sum(pct_values)
+    # normaliza caso a API devolva fracao (0-1) em vez de percentual (0-100)
+    return total * 100 if total <= 1.0 else total
+
+
+def _has_connected_cluster(subgraph_payload) -> bool | None:
+    if subgraph_payload is None:
+        return None
+    if isinstance(subgraph_payload, dict):
+        links = subgraph_payload.get("links") or subgraph_payload.get("edges")
+        if isinstance(links, list):
+            return len(links) > 0
+    return None
+
+
+def evaluate(ctx: BrowserContext, chain: str, contract_address: str, token_age_hours: float | None) -> dict:
+    """Roda a Porta A e devolve o veredito combinado. Retorna dict pronto pra
+    virar uma linha de ScamCheck."""
+    ts = utcnow()
+
+    if token_age_hours is not None and token_age_hours < config.SCAM_GATE_MIN_TOKEN_AGE_HOURS:
+        return {
+            "ts": ts,
+            "top10_pct": None,
+            "cluster_flag": None,
+            "verdict": "SUSPECT",
+            "insufficient_history": True,
+            "reason": f"Token com {token_age_hours:.1f}h de vida (< {config.SCAM_GATE_MIN_TOKEN_AGE_HOURS}h) - sem historico suficiente para ler holders.",
+            "raw_json": None,
+        }
+
+    bubblemaps = check_bubblemaps(ctx, chain, contract_address)
+
+    if "erro" in bubblemaps:
+        return {
+            "ts": ts,
+            "top10_pct": None,
+            "cluster_flag": None,
+            "verdict": "SUSPECT",
+            "insufficient_history": False,
+            "reason": f"Porta A (Bubblemaps) falhou: {bubblemaps['erro']}",
+            "raw_json": None,
+        }
+
+    top10_pct = bubblemaps["top10_pct"]
+    cluster_flag = bubblemaps["cluster_flag"]
+
+    reasons = []
+    verdict = "SUSPECT"  # nunca CLEAN sem a Porta B - ver docstring do modulo
+    reasons.append("Porta B (verificacao de contrato) ainda nao implementada - veredito nunca sobe a CLEAN.")
+
+    if top10_pct is None:
+        reasons.append("Nao foi possivel calcular concentracao dos top 10 holders a partir da resposta do Bubblemaps.")
+    elif top10_pct >= config.SCAM_GATE_TOP10_BLOCKED_PCT:
+        verdict = "BLOCKED"
+        reasons.append(f"Top 10 holders concentram {top10_pct:.1f}% do supply (limite de bloqueio: {config.SCAM_GATE_TOP10_BLOCKED_PCT}%).")
+    elif top10_pct >= config.SCAM_GATE_TOP10_SUSPECT_PCT:
+        reasons.append(f"Top 10 holders concentram {top10_pct:.1f}% do supply (limite de suspeita: {config.SCAM_GATE_TOP10_SUSPECT_PCT}%).")
+    else:
+        reasons.append(f"Top 10 holders concentram {top10_pct:.1f}% do supply - abaixo do limite de suspeita.")
+
+    if cluster_flag:
+        reasons.append("Bubblemaps reporta carteiras conectadas entre os holders (possivel bundle).")
+        if verdict != "BLOCKED":
+            verdict = "SUSPECT"
+
+    return {
+        "ts": ts,
+        "top10_pct": top10_pct,
+        "cluster_flag": cluster_flag,
+        "verdict": verdict,
+        "insufficient_history": False,
+        "reason": " ".join(reasons),
+        "raw_json": {"top10_pct": top10_pct, "cluster_flag": cluster_flag},
+    }

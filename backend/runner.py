@@ -1,0 +1,288 @@
+"""Loop principal da Fase 1 (PRD.md secao 15): tracker + scam gate + checagem
+de posicao + simulacao, rodando sobre a banca ficticia. Sem LLM, sem sniping,
+sem UI - so o essencial pra comecar a operar e gerar historico de verdade.
+
+Uso:
+    python -m backend.runner              # um ciclo e sai
+    python -m backend.runner --loop 600   # roda em loop, 600s entre ciclos
+"""
+
+import argparse
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+
+from . import config, fomo_client, scam_gate, signal_engine, simulation
+from .db import get_session, init_db
+from .models import Token, Wallet, WalletAction, utcnow
+
+
+def _log(msg: str) -> None:
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{ts}] {msg}", flush=True)
+
+
+def get_or_create_token(session, chain: str, contract_address: str) -> Token:
+    token = (
+        session.query(Token)
+        .filter_by(chain=chain, contract_address=contract_address)
+        .one_or_none()
+    )
+    if token is None:
+        token = Token(chain=chain, contract_address=contract_address)
+        session.add(token)
+        session.commit()
+    return token
+
+
+def ingest_leaderboard_and_profiles(session, ctx) -> None:
+    _log("Lendo leaderboard...")
+    leaderboard = fomo_client.get_leaderboard(ctx, limit=150)
+    _log(f"Leaderboard: {len(leaderboard)} carteiras.")
+
+    now = utcnow()
+    handles_to_refresh = []
+    for row in leaderboard:
+        wallet = session.query(Wallet).filter_by(handle=row["handle"]).one_or_none()
+        if wallet is None:
+            wallet = Wallet(handle=row["handle"])
+            session.add(wallet)
+        wallet.display_name = row["display_name"]
+        wallet.pnl_allzeit_usd = row["pnl_usd"]
+        if wallet.trades_count is None:
+            wallet.trades_count = row["trades_count_approx"]
+
+        stale = (
+            wallet.profile_checked_at is None
+            or (now - wallet.profile_checked_at).total_seconds()
+            > config.PROFILE_REFRESH_MAX_AGE_HOURS * 3600
+        )
+        if stale and len(handles_to_refresh) < config.PROFILE_REFRESH_TOP_N:
+            handles_to_refresh.append(row["handle"])
+    session.commit()
+
+    _log(f"Atualizando perfil de {len(handles_to_refresh)} carteiras (seguidores + swaps)...")
+    for handle in handles_to_refresh:
+        try:
+            profile = fomo_client.get_wallet_profile(ctx, handle)
+        except Exception as e:
+            _log(f"  falhou perfil @{handle}: {e}")
+            continue
+
+        wallet = session.query(Wallet).filter_by(handle=handle).one()
+        wallet.followers_count = profile["followers_count"]
+        if profile["trades_count"] is not None:
+            wallet.trades_count = profile["trades_count"]
+        wallet.profile_checked_at = now
+        wallet.category = signal_engine.classify_wallet(
+            {
+                "followers_count": wallet.followers_count,
+                "pnl_usd": wallet.pnl_allzeit_usd,
+                "trades_count": wallet.trades_count,
+            }
+        )
+
+        for swap in profile["swaps"]:
+            dedupe_key = f"{handle}:{swap['dedupe_key']}"
+            exists = session.query(WalletAction).filter_by(dedupe_key=dedupe_key).one_or_none()
+            if exists is not None:
+                continue
+
+            token_id = None
+            resolved = False
+            if swap["chain"] and swap["contract_address"]:
+                token = get_or_create_token(session, swap["chain"], swap["contract_address"])
+                token_id = token.id
+                resolved = True
+
+            session.add(
+                WalletAction(
+                    wallet_id=wallet.id,
+                    token_id=token_id,
+                    symbol_raw=swap["symbol_raw"],
+                    action=swap["action"],
+                    ts_observed=swap["ts_observed"],
+                    size_usd_estimate=swap["size_usd_estimate"],
+                    resolved=resolved,
+                    dedupe_key=dedupe_key,
+                )
+            )
+        session.commit()
+        if wallet.category:
+            _log(f"  @{handle}: classificada como '{wallet.category}' (seguidores={wallet.followers_count}).")
+
+
+def try_execute_buy(session, ctx, token: Token, category: str, reason: str) -> None:
+    decision = simulation.check_existing_position(session, token.id, category)
+    if decision == "ignorar":
+        _log(f"  [{category}] token {token.chain}/{token.contract_address[:10]}... ja tem posicao aberta, ignorando.")
+        return
+
+    try:
+        snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+    except Exception as e:
+        _log(f"  falhou snapshot do token {token.contract_address[:10]}...: {e}")
+        return
+
+    price = snapshot.get("price_usd")
+    if not price:
+        _log(f"  sem preco pra token {token.contract_address[:10]}..., pulando.")
+        return
+
+    token_age_hours = None  # created_text ainda nao convertido pra horas - v1 deixa None (trata como INSUFFICIENT_HISTORY nunca, so quando soubermos parsear)
+    gate = scam_gate.evaluate(ctx, token.chain, token.contract_address, token_age_hours)
+
+    from .models import ScamCheck
+
+    scam_check = ScamCheck(
+        token_id=token.id,
+        ts=gate["ts"],
+        top10_pct=gate["top10_pct"],
+        cluster_flag=gate["cluster_flag"],
+        verdict=gate["verdict"],
+        insufficient_history=gate["insufficient_history"],
+        reason=gate["reason"],
+        raw_json=gate["raw_json"],
+    )
+    session.add(scam_check)
+    session.commit()
+
+    if gate["verdict"] == "BLOCKED":
+        _log(f"  [{category}] BLOCKED pelo Scam Gate: {gate['reason']}")
+        return
+
+    full_reason = f"{reason} | Scam Gate: {gate['verdict']} - {gate['reason']}"
+    trade = simulation.execute_simulated_buy(
+        session,
+        token,
+        category,
+        price_usd=price,
+        liquidity_usd=snapshot.get("liquidity_usd"),
+        reason=full_reason,
+        scam_check_id=scam_check.id,
+    )
+    if trade:
+        _log(f"  [{category}] COMPRA simulada: ${trade.size_usd:.2f} @ ${trade.fill_price_usd:.6f} ({gate['verdict']})")
+    else:
+        _log(f"  [{category}] compra nao executada (banca/liquidez insuficiente).")
+
+
+def check_exits(session, ctx) -> None:
+    from .models import Position
+
+    open_positions = session.query(Position).filter(Position.closed_at.is_(None)).all()
+    if not open_positions:
+        return
+    _log(f"Checando saida de {len(open_positions)} posicoes abertas...")
+
+    stop_take = {
+        "urgente": (config.URGENTE_STOP_LOSS_PCT, config.URGENTE_TAKE_PROFIT_PCT_DEFAULT, None),
+        "emergentes": (config.EMERGENTE_STOP_LOSS_PCT, config.EMERGENTE_TAKE_PROFIT_PCT_DEFAULT, None),
+        "cruzamento": (
+            config.CRUZAMENTO_STOP_LOSS_PCT,
+            config.CRUZAMENTO_TAKE_PROFIT_PCT,
+            config.CRUZAMENTO_TIME_STOP_HOURS,
+        ),
+    }
+
+    now = utcnow()
+    for position in open_positions:
+        token = session.query(Token).filter_by(id=position.token_id).one()
+        try:
+            snapshot = fomo_client.get_token_snapshot(ctx, token.chain, token.contract_address)
+        except Exception as e:
+            _log(f"  falhou snapshot pra checar saida de {token.contract_address[:10]}...: {e}")
+            continue
+
+        price = snapshot.get("price_usd")
+        if not price:
+            continue
+
+        change_pct = (price - position.avg_entry_price_usd) / position.avg_entry_price_usd
+        stop, take, time_stop_hours = stop_take[position.category]
+
+        reason = None
+        if change_pct <= stop:
+            reason = f"stop-loss ({change_pct:.1%} <= {stop:.0%})"
+        elif change_pct >= take:
+            reason = f"take-profit ({change_pct:.1%} >= {take:.0%})"
+        elif time_stop_hours and (now - position.opened_at).total_seconds() > time_stop_hours * 3600:
+            reason = f"time-stop ({time_stop_hours}h)"
+
+        if reason:
+            trade = simulation.execute_simulated_sell(
+                session,
+                token,
+                position.category,
+                price_usd=price,
+                liquidity_usd=snapshot.get("liquidity_usd"),
+                reason=f"Saida por {reason}",
+            )
+            if trade:
+                _log(f"  [{position.category}] VENDA simulada ({reason}): pnl=${trade.pnl_usd:.2f}")
+
+
+def run_cycle() -> None:
+    init_db()
+    session = get_session()
+    try:
+        with fomo_client.browser_context() as ctx:
+            probe = ctx.new_page()
+            probe.goto(f"{config.FOMO_BASE_URL}/", wait_until="networkidle", timeout=30000)
+            probe.wait_for_timeout(1500)
+            if not fomo_client.is_logged_in(probe):
+                probe.close()
+                _log("ERRO: sessao do fomo.family nao esta logada. Rode o login manual de novo (ver ADR 010).")
+                return
+            probe.close()
+
+            ingest_leaderboard_and_profiles(session, ctx)
+
+            check_exits(session, ctx)
+
+            cruzamento = signal_engine.compute_cruzamento_candidates(session)
+            _log(f"Candidatos Cruzamento: {len(cruzamento)}")
+            for c in cruzamento:
+                if c["side"] != "buy":
+                    continue  # venda por cruzamento fecha posicao existente, ja coberta em check_exits via stop/take/time; v1 nao vende a mercado so por sinal contrario
+                token = session.query(Token).filter_by(id=c["token_id"]).one()
+                try_execute_buy(session, ctx, token, "cruzamento", c["reason"])
+
+            wallet_candidates = signal_engine.compute_wallet_category_candidates(session)
+            _log(f"Candidatos Urgente/Emergentes: {len(wallet_candidates)}")
+            for c in wallet_candidates:
+                action = session.query(WalletAction).filter_by(id=c["wallet_action_id"]).one()
+                if action.processed:
+                    continue
+                token = session.query(Token).filter_by(id=c["token_id"]).one()
+                try_execute_buy(session, ctx, token, c["category"], c["reason"])
+                action.processed = True
+                session.commit()
+
+        _log("Ciclo concluido.")
+    finally:
+        session.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--loop", type=int, default=0, help="segundos entre ciclos; 0 = roda um ciclo e sai")
+    args = parser.parse_args()
+
+    if args.loop <= 0:
+        run_cycle()
+        return
+
+    while True:
+        try:
+            run_cycle()
+        except Exception:
+            _log("ERRO no ciclo:")
+            traceback.print_exc()
+        _log(f"Dormindo {args.loop}s ate o proximo ciclo...")
+        time.sleep(args.loop)
+
+
+if __name__ == "__main__":
+    main()

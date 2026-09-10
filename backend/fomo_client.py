@@ -1,0 +1,261 @@
+"""Cliente do fomo.family. Sem API publica (ver
+MemeAlpha-Vault/decisoes/ADR 011) - le o DOM renderizado via Playwright,
+usando innerText (respeita quebras de layout) em vez de textContent bruto.
+
+headless=True e bloqueado pelo site mesmo com sessao valida; a solucao que
+funciona e headful com a janela fora da tela - ver ADR 010.
+"""
+
+import re
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+
+from .models import utcnow
+
+from playwright.sync_api import BrowserContext, Page, sync_playwright
+
+from . import config
+
+
+@contextmanager
+def browser_context():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=config.BROWSER_HEADLESS,
+            channel="chrome",
+            args=[
+                f"--window-position={config.BROWSER_OFFSCREEN_POSITION[0]},"
+                f"{config.BROWSER_OFFSCREEN_POSITION[1]}",
+                f"--window-size={config.BROWSER_VIEWPORT['width']},{config.BROWSER_VIEWPORT['height']}",
+            ],
+        )
+        ctx = browser.new_context(
+            storage_state=config.STORAGE_STATE_PATH,
+            viewport=config.BROWSER_VIEWPORT,
+        )
+        try:
+            yield ctx
+        finally:
+            ctx.close()
+            browser.close()
+
+
+def is_logged_in(page: Page) -> bool:
+    body = page.inner_text("body")
+    return "Alerts" in body and "Leaderboard" in body and "Couldn" not in body and "Login" not in body
+
+
+_MONEY_RE = re.compile(r"[-+]?\$?([\d,]+\.?\d*)")
+
+
+def _parse_money(text: str | None) -> float | None:
+    if not text:
+        return None
+    m = _MONEY_RE.search(text.replace(",", ""))
+    if not m:
+        return None
+    try:
+        value = float(m.group(1))
+    except ValueError:
+        return None
+    return -value if text.strip().startswith("-") else value
+
+
+def _parse_compact_number(text: str | None) -> float | None:
+    """'131,534' -> 131534.0 ; '2.6K' -> 2600.0 ; '70+' -> 70.0"""
+    if not text:
+        return None
+    text = text.strip().rstrip("+").replace(",", "")
+    m = re.match(r"([\d.]+)\s*([KMB]?)", text)
+    if not m:
+        return None
+    num = float(m.group(1))
+    mult = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}.get(m.group(2), 1)
+    return num * mult
+
+
+def _parse_relative_time(text: str) -> datetime | None:
+    m = re.match(r"(\d+)\s*([smhd])$", text.strip())
+    if not m:
+        return None
+    n, unit = int(m.group(1)), m.group(2)
+    delta = {"s": timedelta(seconds=n), "m": timedelta(minutes=n), "h": timedelta(hours=n), "d": timedelta(days=n)}[unit]
+    return utcnow() - delta
+
+
+def get_leaderboard(ctx: BrowserContext, limit: int = 150) -> list[dict]:
+    """Le o painel de leaderboard (por padrao, filtro ALL de tempo). Retorna
+    lista de {handle, display_name, pnl_usd, trades_count_approx}.
+    """
+    page = ctx.new_page()
+    try:
+        page.goto(f"{config.FOMO_BASE_URL}/", wait_until="networkidle", timeout=30000)
+        page.wait_for_timeout(1500)
+        # a home carrega com o painel de leaderboard vazio ate clicar no item
+        # de nav - so entao a lista virtualizada de 150 linhas monta no DOM.
+        page.get_by_role("button", name="Leaderboard", exact=True).first.click(timeout=5000)
+        page.wait_for_timeout(1500)
+        try:
+            page.get_by_text("ALL", exact=True).first.click(timeout=3000)
+            page.wait_for_timeout(1000)
+        except Exception:
+            pass  # se o filtro ja estiver em ALL, ou o seletor mudar, segue com o que tem
+
+        rows = page.locator('a[href^="/profile/"]').all()
+        out = []
+        for row in rows[:limit]:
+            href = row.get_attribute("href") or ""
+            handle = href.replace("/profile/", "").strip("/")
+            if not handle:
+                continue
+            text = row.inner_text().strip()
+            lines = [l for l in text.split("\n") if l != ""]
+            if len(lines) < 4:
+                continue
+            display_name = lines[0]
+            pnl_usd = _parse_money("".join(lines[2:-1])) if len(lines) >= 4 else None
+            trades_count_approx = _parse_compact_number(lines[-1])
+            out.append(
+                {
+                    "handle": handle,
+                    "display_name": display_name,
+                    "pnl_usd": pnl_usd,
+                    "trades_count_approx": trades_count_approx,
+                }
+            )
+        return out
+    finally:
+        page.close()
+
+
+def get_wallet_profile(ctx: BrowserContext, handle: str) -> dict:
+    """Navega ate o perfil e extrai seguidores, contagem de trades e o
+    historico recente de swaps (best-effort - contrato so resolvido quando o
+    token tambem aparecer na lista de posicoes com link /tokens/<chain>/<addr>,
+    ver MemeAlpha-Vault/regras/Nunca identificar token por ticker).
+    """
+    page = ctx.new_page()
+    try:
+        page.goto(f"{config.FOMO_BASE_URL}/profile/{handle}", wait_until="networkidle", timeout=30000)
+        page.wait_for_timeout(2000)
+        body = page.inner_text("body")
+
+        followers = None
+        m = re.search(r"([\d,]+)\s*\n?Followers", body)
+        if m:
+            followers = int(m.group(1).replace(",", ""))
+
+        trades_count = None
+        m = re.search(r"([\d.,]+[KMB]?)\s*trades", body)
+        if m:
+            trades_count = _parse_compact_number(m.group(1))
+
+        # symbol -> contract, a partir dos links /tokens/<chain>/<address> que
+        # aparecem na secao de posicoes/trending desta pagina.
+        symbol_to_token = {}
+        for link in page.locator('a[href^="/tokens/"]').all():
+            href = link.get_attribute("href") or ""
+            parts = href.strip("/").split("/")
+            if len(parts) != 3:
+                continue
+            _, chain, address = parts
+            text = link.inner_text().strip()
+            first_line = text.split("\n")[0].strip() if text else ""
+            if first_line and first_line not in symbol_to_token:
+                symbol_to_token[first_line] = (chain, address)
+
+        swaps = _parse_swaps_section(body)
+        for swap in swaps:
+            resolved = symbol_to_token.get(swap["symbol_raw"])
+            if resolved:
+                swap["chain"], swap["contract_address"] = resolved
+            else:
+                swap["chain"], swap["contract_address"] = None, None
+
+        return {
+            "handle": handle,
+            "followers_count": followers,
+            "trades_count": trades_count,
+            "swaps": swaps,
+        }
+    finally:
+        page.close()
+
+
+# O layout mostra Token/Action/Amount por linha; MC e "tempo atras" existem
+# no site (vistos manualmente via accessibility tree) mas nao aparecem no
+# innerText do Playwright no viewport usado aqui - provavelmente colunas
+# escondidas em telas mais estreitas. Sem timestamp de verdade, ts_observed
+# vira "agora" a cada leitura, e a dedupe_key NAO inclui posicao (posicao
+# muda a cada trade novo, o que geraria linhas duplicadas a cada ciclo).
+# Efeito colateral aceito: duas ordens IDENTICAS (mesmo symbol/acao/valor) da
+# mesma carteira colapsam em uma so linha - sub-contar e mais seguro aqui do
+# que reagir tarde a trade repetido como se fosse novidade.
+_SWAP_ROW_RE = re.compile(r"([A-Za-z0-9_.]+)\n(Buy|Sell)\n\$?([\d,.]+)")
+
+
+def _parse_swaps_section(body: str) -> list[dict]:
+    start = body.find("All swaps")
+    if start == -1:
+        return []
+    end = body.find("\nSend\n", start)
+    section = body[start: end if end != -1 else start + 4000]
+    out = []
+    for match in _SWAP_ROW_RE.finditer(section):
+        symbol_raw, action, amount = match.groups()
+        out.append(
+            {
+                "symbol_raw": symbol_raw,
+                "action": action.lower(),
+                "size_usd_estimate": _parse_money(amount),
+                "ts_observed": utcnow(),
+                "dedupe_key": f"{symbol_raw}:{action}:{amount}",
+            }
+        )
+    return out
+
+
+_LABELED_NUMBER_PATTERNS = {
+    "price_usd": r"Price\n\$?([\d,.]+)",
+    "market_cap_usd": r"Market cap\n\$?([\d,.]+[KMB]?)",
+    "liquidity_usd": r"Liquidity\n\$?([\d,.]+[KMB]?)",
+    "holders": r"Holders\n([\d,.]+[KMB]?)",
+    "top10_pct": r"Top 10 holding\n([\d,.]+)%",
+}
+
+
+def get_token_snapshot(ctx: BrowserContext, chain: str, contract_address: str) -> dict:
+    page = ctx.new_page()
+    try:
+        page.goto(
+            f"{config.FOMO_BASE_URL}/tokens/{chain}/{contract_address}",
+            wait_until="networkidle",
+            timeout=30000,
+        )
+        page.wait_for_timeout(2000)
+        body = page.inner_text("body")
+
+        result: dict = {"chain": chain, "contract_address": contract_address, "raw_text_len": len(body)}
+        for field, pattern in _LABELED_NUMBER_PATTERNS.items():
+            m = re.search(pattern, body)
+            if not m:
+                result[field] = None
+                continue
+            value = _parse_compact_number(m.group(1)) if field != "price_usd" else _parse_money(m.group(1))
+            result[field] = value
+
+        m = re.search(r"(\d+)\s*buys", body)
+        result["buy_count"] = int(m.group(1)) if m else None
+        m = re.search(r"(\d+)\s*sells", body)
+        result["sell_count"] = int(m.group(1)) if m else None
+        m = re.search(r"(\d+)\s*buyers", body)
+        result["distinct_buyers"] = int(m.group(1)) if m else None
+        m = re.search(r"(\d+)\s*sellers", body)
+        result["distinct_sellers"] = int(m.group(1)) if m else None
+
+        m = re.search(r"Created\n([^\n]+)", body)
+        result["created_text"] = m.group(1) if m else None
+
+        return result
+    finally:
+        page.close()
