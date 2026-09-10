@@ -44,10 +44,10 @@ também? A camada de pesquisa via Claude Code (2x/dia) melhora ou piora a decis�
 
 **Não-objetivo v1.** Lucro. Capital real. Competir em latência com bots de mempool.
 
-## 2. As duas categorias de sinal de whale-tracking
+## 2. As três categorias de sinal de whale-tracking
 
 O tracking de baleias do fomo.family (contínuo, roda sozinho, sem depender de sessão de chat —
-processo isolado, ver §11) alimenta duas categorias de sinal distintas, com urgência e critérios
+processo isolado, ver §11) alimenta três categorias de sinal distintas, com urgência e critérios
 diferentes:
 
 ### 2.1 Categoria "Urgente" — carteira individual comprovadamente lucrativa
@@ -68,7 +68,32 @@ Quando uma carteira que passa nesse critério compra um token:
    dimensionamento da posição é menor que na categoria Cruzamento (uma fonte é mais arriscada que
    várias concordando).
 
-### 2.2 Categoria "Cruzamento" — múltiplas carteiras concordando
+### 2.2 Categoria "Emergentes" — carteira com bom histórico, mas ainda pouco seguida
+
+Mesmo critério de fundo da categoria Urgente (histórico de lucro comprovado, não impressão), só
+que aplicado ao **inverso do filtro de seguidores**: carteiras com **poucos seguidores** mas bom
+histórico de trade. A aposta aqui não é surfar um movimento que a multidão vai empurrar (não há
+multidão ainda) — é seguir habilidade antes dela virar hype, então entra mais cedo, sem a mesma
+corrida contra o tempo da categoria Urgente.
+
+Mecânica:
+1. Fonte de dados: mesmo leaderboard e perfis de carteira do fomo.family (não só o topo do
+   ranking — uma carteira habilidosa pode estar fora do top 10 em PnL absoluto e ainda ter bom
+   histórico proporcional).
+2. Filtro: seguidores abaixo de um limiar configurável **e** critério de "bom histórico" (mesmo
+   tipo de evidência da categoria Urgente — PnL realizado consistente, não posição aberta bonita).
+3. Uma vez que uma carteira entra nessa categoria, o bot passa a acompanhar **as compras atuais
+   dela** — quando ela compra um token, isso vira sinal de entrada aqui, sempre depois da
+   checagem de posição existente (§3) e do Scam Gate (§4), igual às outras categorias.
+4. Se uma carteira Emergente cruzar o limiar de seguidores para cima, ela "graduaria" para a
+   lógica da categoria Urgente — o critério de qual categoria uma carteira pertence é reavaliado,
+   não travado no primeiro dia que ela foi vista.
+
+Meta de saída e dimensionamento de posição: a definir junto com o histórico (§9/§10) — não faz
+sentido herdar cegamente os números da categoria Urgente, já que a dinâmica de preço é diferente
+(sem o empurrão de multidão que a categoria Urgente aposta).
+
+### 2.3 Categoria "Cruzamento" — múltiplas carteiras concordando
 
 Mantém a lógica original: quantas carteiras trackeadas estão comprando vs. vendendo o mesmo token.
 Usa o Signal Score do Conselho em vez de contagem simples, porque 8 carteiras lendo a mesma
@@ -91,13 +116,13 @@ Gates duros antes de qualquer sinal desta categoria virar trade simulado:
 - Saídas: stop −35%, take-profit +80% (mais conservador que a categoria Urgente, por ser sinal
   agregado, menos "corrida"), time-stop 48h
 
-**As duas categorias rodam em paralelo, cada uma com seu próprio histórico** (ver §8), para poder
+**As três categorias rodam em paralelo, cada uma com seu próprio histórico** (ver §8), para poder
 comparar depois qual tem melhor taxa de acerto — não é decisão de design travar uma como
 superior antes de medir.
 
 ## 3. Checagem de posição existente — antes de tudo, até antes do Scam Gate
 
-Antes de qualquer sinal (Urgente ou Cruzamento) seguir para a checagem anti-scam, o bot confere se
+Antes de qualquer sinal (Urgente, Emergentes ou Cruzamento) seguir para a checagem anti-scam, o bot confere se
 a carteira simulada **já está posicionada naquele token** (por endereço de contrato — ver §4).
 Checagem barata, roda primeiro por ser mais rápida que consultar Bubblemaps/verificação de
 contrato: evita duplicar entrada numa posição já aberta e evita gastar tempo/checagem anti-scam
@@ -109,7 +134,7 @@ como uma compra nova. O comportamento exato (ignorar vs. reforçar) é configur�
 
 ## 4. Scam Gate — duas portas, três estados, sempre por contrato
 
-Nenhum sinal (Urgente ou Cruzamento) que passar pela checagem de posição acima vira trade simulado
+Nenhum sinal (Urgente, Emergentes ou Cruzamento) que passar pela checagem de posição acima vira trade simulado
 sem passar por aqui.
 
 - **Porta A — Bubblemaps:** concentração de holders / clusters de carteiras conectadas.
@@ -150,7 +175,7 @@ lançamento se decide em blocos/minutos, não em ciclos de 12h. Duas peças sepa
 O backend abre `claude --dangerously-skip-permissions` como subprocesso (autorizado pelo usuário,
 mesmo padrão do SISYPHOS/ROLLOUTLOUD), duas vezes ao dia:
 
-1. **Research de portfólio** — dado o estado atual das duas categorias de sinal (§2): contexto de
+1. **Research de portfólio** — dado o estado atual das três categorias de sinal (§2): contexto de
    mercado/notícias via Agent-Reach. Regras não negociáveis: devolve **JSON estruturado**
    (`{token, ação, confiança, justificativa, fontes}`), nunca comando de execução direta; só pode
    opinar sobre tokens **já presentes no radar** (whitelist — fecha o vetor de prompt injection via
@@ -194,7 +219,7 @@ token_snapshots(id, token_id, ts, price, liquidity, mcap, holders,
 
 wallet_actions(id, wallet_id, token_id, action, ts, size_estimate)
 
-signal_events(id, token_id, ts, category[urgente|cruzamento], wallet_ids,
+signal_events(id, token_id, ts, category[urgente|emergentes|cruzamento], wallet_ids,
               weighted_score, independence_sum, config_version_id)
 
 scam_checks(id, token_id, ts, bubblemaps_json, top10_pct, cluster_flag,
@@ -207,7 +232,7 @@ research_runs(id, ts, run_type, prompt_sent, raw_response,
 snipe_targets(id, token_name, platform, expected_launch_ts, requirements_json,
               trigger_rule_json, discovery_source, discovery_run_id, outcome)
 
-decisions(id, token_id, category[urgente|cruzamento], action, portfolio[A|B],
+decisions(id, token_id, category[urgente|emergentes|cruzamento], action, portfolio[A|B],
           triggered_by[wallet|score|llm|stop|timeout], scam_check_id,
           research_run_id, config_version_id, ts)
 
@@ -327,7 +352,7 @@ Definido agora, antes de rodar, para não virar racionalização depois de ver o
 | Fase | Entrega | Gate de saída |
 |---|---|---|
 | **0** | API vs. scraping (item 2), densidade de sinal 48h (item 3), auditoria de Agent-Reach/Obscura | Item 1 já resolvido nesta sessão |
-| **1** | Whale Tracker + coleta bruta + Scam Gate (duas portas) + planilha de correlação, sem LLM, sem UI final, sem execução | Correlação sinal→preço existe, mesmo fraca, nas duas categorias |
-| **2** | Signal Score, simulação com slippage, carteiras A (categoria Urgente e Cruzamento), UI funcional (Timeline + painel de honestidade) | 40+ trades limpos por categoria, pipeline estável 7 dias |
+| **1** | Whale Tracker + coleta bruta + Scam Gate (duas portas) + planilha de correlação, sem LLM, sem UI final, sem execução | Correlação sinal→preço existe, mesmo fraca, nas três categorias |
+| **2** | Signal Score, simulação com slippage, carteiras A (as três categorias), UI funcional (Timeline + painel de honestidade) | 40+ trades limpos por categoria, pipeline estável 7 dias |
 | **3** | Claude Code CLI 2x/dia, carteiras B, A/B ao vivo, snipe discovery + trigger, UI futurista completa | 100 trades por categoria, veredito sobre sinal puro / LLM / sniping |
 | **4** | PRD separado de capital real | Todos os critérios do §10 |

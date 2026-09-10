@@ -15,3 +15,10 @@ nisso.
 **Antes de mexer:** não assumir que Playwright + cookies basta. Validar cedo (com poucas
 requisições, não em loop agressivo) se o acesso agendado se mantém estável por alguns dias antes
 de construir o resto do pipeline em cima dele. Ver [[ADR 002 - Navegador headless proprio em vez de sessao de chat]].
+
+**Confirmado na prática (implementação da Fase 1):** `headless=True` do Playwright/Chrome é
+bloqueado pelo fomo.family mesmo com sessão válida (`storage_state` de login real) — a conta
+"falha ao carregar" (`Couldn't load your account`), tanto no modo headless antigo quanto no
+`--headless=new`. **O que funcionou:** `headless=False` (Chrome real) com a janela posicionada
+fora da tela (`--window-position=-2400,-2400`) — funcionalmente headless, mas sem a flag que o
+site detecta. Ver [[../decisoes/ADR 010 - Sessao do fomo.family via login manual e Chrome fora da tela]].
