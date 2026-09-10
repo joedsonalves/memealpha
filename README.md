@@ -9,3 +9,61 @@ Veja `PRD.md` para o desenho completo, `CLAUDE.md` para convenções e notas té
 em aberto.
 
 Repositório privado.
+
+## Como rodar (Fase 1 — tracker + scam gate + simulação)
+
+### 1. Dependências (uma vez só)
+
+```
+pip install playwright sqlalchemy
+python -m playwright install chromium
+```
+
+### 2. Login no fomo.family (uma vez só, manual)
+
+O bot precisa de uma sessão logada num perfil de Chrome próprio dele (não o seu Chrome do dia a
+dia). Isso é feito **manualmente** — o próprio bot não automatiza login do Google (ver
+`MemeAlpha-Vault/decisoes/ADR 010`).
+
+```
+"C:\Users\<voce>\AppData\Local\Google\Chrome\Application\chrome.exe" --user-data-dir="%USERPROFILE%\.memealpha\browser-profile" --no-first-run --no-default-browser-check "https://fomo.family/"
+```
+
+Clique em **Login → Continue with Google** e escolha a conta normalmente (é uma janela de Chrome
+de verdade, não automatizada — não deve dar aviso de "navegador inseguro"). Depois de logar, feche
+essa janela e salve a sessão pro bot reaproveitar:
+
+```
+python -c "
+from playwright.sync_api import sync_playwright
+import os
+with sync_playwright() as p:
+    ctx = p.chromium.launch_persistent_context(
+        os.path.expanduser('~/.memealpha/browser-profile'), channel='chrome', headless=False,
+    )
+    ctx.storage_state(path=os.path.expanduser('~/.memealpha/secrets/fomo_storage_state.json'))
+    ctx.close()
+"
+```
+
+Isso só precisa ser refeito quando a sessão expirar (o bot avisa no log: "sessao do fomo.family
+nao esta logada").
+
+### 3. Rodar
+
+```
+python -m backend.runner              # um ciclo e sai (bom pra testar)
+python -m backend.runner --loop 600   # loop continuo, ~10 min entre ciclos
+python -m backend.report              # ve o estado atual (bancas, posicoes, ultimos trades)
+```
+
+O banco (`data/memealpha.db`, SQLite) e os segredos (`~/.memealpha/`) não são versionados — cada
+máquina que rodar o bot monta o próprio estado. Apagar `data/memealpha.db` zera a banca fictícia e
+o histórico; não afeta a sessão logada.
+
+### Limitações conhecidas desta fase
+
+Ver `MemeAlpha-Vault/decisoes/` (ADR 012 em diante) para a lista completa e atualizada — hoje
+inclui: SQLite em vez de Postgres, Scam Gate só com a Porta A (Bubblemaps — sem checagem de
+contrato/honeypot ainda), e descoberta de carteiras "Emergentes" ainda não resolvida (o leaderboard
+geral não parece contê-las).
