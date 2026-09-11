@@ -6,13 +6,14 @@ Abre http://localhost:8420
 """
 
 import os
+import threading
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 
-from . import config, validation
+from . import config, secrets_crypto, session_login, validation
 from .db import get_session, init_db
 from .models import (
     Alert,
@@ -385,6 +386,29 @@ def get_portfolio_comparison():
         return out
     finally:
         session.close()
+
+
+@app.get("/api/session")
+def session_status():
+    """Estado barato da sessao do fomo.family - so o que da pra responder
+    sem abrir navegador (o dashboard chama isto a cada poucos segundos).
+    Se a sessao esta VIVA ou nao, quem descobre e o runner: ele abre o site
+    todo ciclo e levanta o alerta `session_dead`."""
+    return {
+        "has_saved_session": secrets_crypto.load_storage_state() is not None,
+        "login_window_open": session_login.login_window_is_open(),
+    }
+
+
+@app.post("/api/session/login")
+def session_login_start():
+    """Abre a janela de login do fomo.family. Roda numa thread propria
+    porque o fluxo espera o usuario logar (minutos) - a resposta volta na
+    hora e o dashboard acompanha por /api/session."""
+    if session_login.login_window_is_open():
+        return {"started": False, "detail": "Ja tem uma janela de login aberta."}
+    threading.Thread(target=session_login.login_interactively, daemon=True).start()
+    return {"started": True, "detail": "Janela de login abrindo - conclua o login nela."}
 
 
 @app.post("/api/kill-switch/on")

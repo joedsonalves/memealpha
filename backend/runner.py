@@ -20,6 +20,7 @@ from . import (
     config_versioning,
     fomo_client,
     scam_gate,
+    session_login,
     signal_engine,
     simulation,
     token_filter,
@@ -511,6 +512,27 @@ def execute_relampago_flip(session, ctx, token: Token, reason: str) -> None:
 _consecutive_empty_leaderboard = 0  # estado do processo, nao persiste entre reinicios - ver ADR 022
 
 
+def _ensure_fomo_session(session) -> bool:
+    """Sessao viva? Se nao, abre a janela de login pro usuario e espera (ver
+    backend/session_login.py). So vira alerta quando o login nao acontece -
+    sessao vencida deixou de ser motivo pra parar o bot ate alguem reparar
+    na mao."""
+    if session_login.session_is_alive():
+        alerts.resolve_alert(session, "session_dead")
+        return True
+
+    _log("Sessao do fomo.family vencida - abrindo a janela de login.")
+    ok, detail = session_login.login_interactively(log=lambda m: _log(f"  [login] {m}"))
+    if ok:
+        alerts.resolve_alert(session, "session_dead")
+        return True
+
+    msg = f"Sessao do fomo.family vencida e o login nao foi concluido. {detail}"
+    _log(f"ERRO: {msg}")
+    alerts.raise_alert(session, "session_dead", msg)
+    return False
+
+
 def run_cycle() -> None:
     global _consecutive_empty_leaderboard, _current_config_version_id
     init_db()
@@ -520,19 +542,10 @@ def run_cycle() -> None:
         for cat in validation.CATEGORIES:
             validation.check_and_apply_gate(session, cat)
 
-        with fomo_client.browser_context() as ctx:
-            probe = ctx.new_page()
-            probe.goto(f"{config.FOMO_BASE_URL}/", wait_until="networkidle", timeout=30000)
-            probe.wait_for_timeout(1500)
-            if not fomo_client.is_logged_in(probe):
-                probe.close()
-                msg = "Sessao do fomo.family nao esta logada. Refaca o login manual (ver ADR 010 / README passo 2)."
-                _log(f"ERRO: {msg}")
-                alerts.raise_alert(session, "session_dead", msg)
-                return
-            probe.close()
-            alerts.resolve_alert(session, "session_dead")
+        if not _ensure_fomo_session(session):
+            return
 
+        with fomo_client.browser_context() as ctx:
             leaderboard_count = ingest_leaderboard_and_profiles(session, ctx)
             if leaderboard_count == 0:
                 _consecutive_empty_leaderboard += 1
