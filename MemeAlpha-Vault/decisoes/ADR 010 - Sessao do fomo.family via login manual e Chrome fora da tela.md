@@ -21,6 +21,11 @@ quanto o `--headless=new` do Chrome são bloqueados pelo fomo.family mesmo com s
 [[../armadilhas/Fingerprint e Cloudflare podem bloquear o headless]]. `headless=False` com janela
 fora da tela contorna isso sem abrir mão de rodar sem interface visível de verdade.
 
+> **Atualizado pelo [[ADR 023 - Login do fomo.family abre sozinho quando a sessao vence]]:** os
+> passos 1 e 3 abaixo deixaram de ser manuais — quem abre o Chrome, espera o login e salva a
+> sessão é o `backend/session_login.py`. O que continua valendo é o essencial: o login é digitado
+> pelo usuário, num Chrome de verdade.
+
 **Como aplica:**
 1. Setup único (feito nesta sessão): Chrome real aberto com `--user-data-dir` apontando para
    `~/.memealpha/browser-profile`, usuário loga manualmente com a conta de teste, sessão fica

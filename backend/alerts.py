@@ -29,7 +29,7 @@ def raise_alert(session: Session, kind: str, message: str) -> None:
 
     session.add(Alert(kind=kind, message=message))
     session.commit()
-    _notify_windows(f"MemeAlpha - {kind}", message)
+    notify_windows(f"MemeAlpha - {kind}", message)
 
 
 def resolve_alert(session: Session, kind: str) -> None:
@@ -42,7 +42,7 @@ def resolve_alert(session: Session, kind: str) -> None:
     session.commit()
 
 
-def _notify_windows(title: str, message: str) -> None:
+def notify_windows(title: str, message: str) -> None:
     """Melhor esforco - toast nao-bloqueante via PowerShell. Se falhar (SO
     diferente, BurntToast ausente, etc.) nao derruba o ciclo do runner; o
     alerta ja esta gravado no banco/dashboard de qualquer jeito."""

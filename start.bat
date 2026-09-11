@@ -24,20 +24,26 @@ if errorlevel 1 (
     exit /b 1
 )
 
-python -c "import playwright, sqlalchemy, fastapi, uvicorn" >nul 2>nul
+python -c "import playwright, sqlalchemy, fastapi, uvicorn, cryptography" >nul 2>nul
 if errorlevel 1 (
     echo  [AVISO] Dependencias nao instaladas. Rodando "pip install"...
-    python -m pip install playwright sqlalchemy fastapi uvicorn
+    python -m pip install playwright sqlalchemy fastapi uvicorn cryptography
     python -m playwright install chromium
     echo.
 )
 
 if not exist "%USERPROFILE%\.memealpha\secrets\fomo_storage_state.enc" (
-    echo  [AVISO] Sessao do fomo.family ainda nao configurada.
-    echo          Veja o passo 2 do README.md antes de continuar - o bot
-    echo          precisa de um login manual unico num Chrome dedicado.
+    echo  Sessao do fomo.family ainda nao configurada - vou abrir o Chrome
+    echo  pra voce logar. Faca o login na janela que abrir.
     echo.
-    pause
+    python -m backend.session_login
+    if errorlevel 1 (
+        echo.
+        echo  [AVISO] Login nao concluido. O bot sobe assim mesmo e abre a
+        echo          janela de login de novo no proximo ciclo.
+        echo.
+        pause
+    )
 )
 
 REM --- Porta ----------------------------------------------------------------

@@ -158,3 +158,17 @@ BASELINE_RANDOM_BASKET_SIZE = 5
 # minimo de trades fechados por categoria antes do gate poder desligar algo -
 # PRD.md secao 10, escrito no codigo de proposito, nao no humor do momento.
 VALIDATION_GATE_MIN_TRADES = 100
+
+# --- Login no fomo.family (backend/session_login.py) ---
+# Perfil do Chrome de verdade onde a sessao logada mora. O storage_state
+# cifrado sai daqui - ver ADR 010 (quem digita a senha continua sendo o
+# usuario, numa janela de Chrome normal; o bot so abre e recolhe).
+BROWSER_PROFILE_DIR = os.path.join(MEMEALPHA_HOME, "browser-profile")
+# porta de debug usada pra acompanhar a janela de login e detectar sozinho
+# quando o login terminou. Se estiver ocupada, o fluxo cai no plano B
+# ("faca o login e feche a janela") em vez de falhar.
+LOGIN_CDP_PORT = 9333
+LOGIN_WINDOW_TIMEOUT_SECONDS = 600  # 10 min pra concluir o login antes de desistir da espera
+LOGIN_WINDOW_POSITION = (120, 60)  # esta janela e PRA ser vista, ao contrario da do runner
+LOGIN_WINDOW_SIZE = (1200, 900)
+LOGIN_LOCK_PATH = os.path.join(MEMEALPHA_HOME, "login_window.lock")

@@ -15,50 +15,40 @@ Repositório privado.
 ### 1. Dependências (uma vez só)
 
 ```
-pip install playwright sqlalchemy fastapi uvicorn
+pip install playwright sqlalchemy fastapi uvicorn cryptography
 python -m playwright install chromium
 ```
 
-### 2. Login no fomo.family (uma vez só, manual)
+### 2. Login no fomo.family
 
-O bot precisa de uma sessão logada num perfil de Chrome próprio dele (não o seu Chrome do dia a
-dia). Isso é feito **manualmente** — o próprio bot não automatiza login do Google (ver
-`MemeAlpha-Vault/decisoes/ADR 010`).
-
-```
-"C:\Users\<voce>\AppData\Local\Google\Chrome\Application\chrome.exe" --user-data-dir="%USERPROFILE%\.memealpha\browser-profile" --no-first-run --no-default-browser-check "https://fomo.family/"
-```
-
-Clique em **Login → Continue with Google** e escolha a conta normalmente (é uma janela de Chrome
-de verdade, não automatizada — não deve dar aviso de "navegador inseguro"). Depois de logar, feche
-essa janela e salve a sessão pro bot reaproveitar:
+Não tem comando pra copiar: **o bot abre a janela de login sozinho** quando precisa — na primeira
+vez (`start.bat`) e sempre que a sessão vencer (o runner detecta no ciclo e abre; o dashboard
+mostra o botão **FAZER LOGIN** no banner de alerta). Se quiser disparar na mão:
 
 ```
-python -c "
-from playwright.sync_api import sync_playwright
-from backend import secrets_crypto
-with sync_playwright() as p:
-    ctx = p.chromium.launch_persistent_context(
-        secrets_crypto.config.MEMEALPHA_HOME + '/browser-profile', channel='chrome', headless=False,
-    )
-    secrets_crypto.save_storage_state(ctx.storage_state())
-    ctx.close()
-"
+python -m backend.session_login            # loga se a sessão estiver vencida
+python -m backend.session_login --force    # abre a janela mesmo com sessão válida (trocar de conta)
 ```
+
+Abre um Chrome de verdade, num perfil só do bot (`~/.memealpha/browser-profile`, nunca o seu
+Chrome do dia a dia). Clique em **Login → Continue with Google** e escolha a conta normalmente —
+quem digita a senha é você, o bot só observa a página até ficar logada, salva a sessão e fecha a
+janela (ver `MemeAlpha-Vault/decisoes/ADR 010` e `ADR 023`). Se ele avisar pra você fechar a
+janela quando terminar, é o plano B — feche mesmo, a sessão é lida do perfil logo depois.
 
 A sessão fica **cifrada em repouso** (`~/.memealpha/secrets/fomo_storage_state.enc`, nunca texto
-puro - ver `backend/secrets_crypto.py`). Isso só precisa ser refeito quando a sessão expirar (o bot avisa no log: "sessao do fomo.family
-nao esta logada").
+puro — ver `backend/secrets_crypto.py`).
 
 ### 3. Rodar
 
 **Opção rápida — Windows:** dê dois cliques em `start.bat`. Confere dependências (instala se
-faltar), avisa se a sessão do passo 2 ainda não foi feita, e sobe o loop de trading e o dashboard
+faltar), abre a janela de login se ainda não houver sessão, e sobe o loop de trading e o dashboard
 cada um na sua janela, abrindo o navegador sozinho.
 
 **Opção manual:**
 
 ```
+python -m backend.session_login       # checa a sessao do fomo.family e loga se preciso
 python -m backend.runner              # um ciclo e sai (bom pra testar)
 python -m backend.runner --loop 600   # loop continuo, ~10 min entre ciclos
 python -m backend.report              # ve o estado atual em texto (bancas, posicoes, ultimos trades)

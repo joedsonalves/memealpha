@@ -34,6 +34,14 @@ def browser_context():
         ctx = browser.new_context(
             storage_state=state,  # dict em memoria, nunca um caminho de arquivo em texto puro (ADR 021)
             viewport=config.BROWSER_VIEWPORT,
+            # O site e localizado e segue o idioma do navegador - num Chrome
+            # pt-BR ele vem em portugues ("Ranking", "Alertas", "Depositar")
+            # e TODO parser deste arquivo, que casa texto em ingles, para de
+            # achar qualquer coisa. Pinar en-US aqui e o que mantem o DOM
+            # estavel - ver MemeAlpha-Vault/armadilhas/O site vem no idioma
+            # do navegador.md
+            locale="en-US",
+            extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
         )
         try:
             yield ctx
@@ -42,9 +50,19 @@ def browser_context():
             browser.close()
 
 
+# Nav de quem esta logado, nos dois idiomas que a gente ja viu o site servir.
+# Os contextos do bot pinam en-US (browser_context acima), mas a janela de
+# login e o Chrome do usuario, no idioma dele - e essa mesma funcao e quem
+# detecta o fim do login la (backend/session_login.py).
+_LOGGED_IN_MARKERS = [("Alerts", "Leaderboard"), ("Alertas", "Ranking")]
+_LOGGED_OUT_MARKERS = ("Couldn", "Login", "Entrar")
+
+
 def is_logged_in(page: Page) -> bool:
     body = page.inner_text("body")
-    return "Alerts" in body and "Leaderboard" in body and "Couldn" not in body and "Login" not in body
+    if any(marker in body for marker in _LOGGED_OUT_MARKERS):
+        return False
+    return any(all(marker in body for marker in group) for group in _LOGGED_IN_MARKERS)
 
 
 _MONEY_RE = re.compile(r"[-+]?\$?([\d,]+\.?\d*)")
