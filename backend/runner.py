@@ -1,6 +1,11 @@
-"""Loop principal: tracker + scam gate + checagem de posicao + simulacao
-(Fase 1), pesquisa via Claude Code + snipe discovery/trigger (Fase 3 - ver
-ADR 018). Dashboard em backend/api.py + backend/static/.
+"""Loop principal. Uma estrategia so, uma banca so (ver ADR 025):
+
+    leaderboard -> perfis do top N -> saidas -> sinal -> compras
+
+Compra quando N baleias do top X compram o mesmo token na janela; vende
+quando uma delas sai (ou no take-profit configurado). A pesquisa por IA
+roda aqui tambem, mas e CONSULTIVA - nao abre nem fecha posicao.
+Dashboard em backend/api.py + backend/static/.
 
 Uso:
     python -m backend.runner              # um ciclo e sai
@@ -21,20 +26,20 @@ from . import (
     fomo_client,
     scam_gate,
     session_login,
+    settings,
     signal_engine,
     simulation,
     token_filter,
     validation,
 )
 from .db import get_session, init_db
-from .models import Position, ScamCheck, SnipeTarget, Token, TokenSnapshot, Wallet, WalletAction, utcnow
+from .models import Position, ScamCheck, Token, TokenSnapshot, Wallet, WalletAction, utcnow
 
 # Config version ativa do ciclo em curso - setada uma vez no topo de
 # run_cycle() e lida por try_execute_buy(). Global de proposito (mesmo
 # padrao de _consecutive_empty_leaderboard abaixo): o runner e sincrono, um
 # ciclo de cada vez, e passar isso como parametro em toda a cadeia de
-# chamadas (try_execute_buy, execute_relampago_flip, check_snipe_triggers,
-# process_portfolio_research) so adicionaria ruido sem ganho real.
+# chamadas so adicionaria ruido sem ganho real.
 _current_config_version_id: int | None = None
 
 
@@ -90,12 +95,23 @@ def get_or_create_token(session, chain: str, contract_address: str, symbol: str 
 
 
 def ingest_leaderboard_and_profiles(session, ctx) -> int:
+    """Le o leaderboard e atualiza os perfis do topo (seguidores + swaps).
+
+    So o top N importa agora - a amostra do fundo do ranking existia pra
+    achar carteira "Emergente" (ADR 009), categoria que saiu junto com a
+    fusao das bancas. Em troca, o topo e revisitado com MUITO mais
+    frequencia: e de la que sai o sinal, e sinal velho nao serve.
+    """
     _log("Lendo leaderboard...")
     leaderboard = fomo_client.get_leaderboard(ctx, limit=150)
     _log(f"Leaderboard: {len(leaderboard)} carteiras.")
 
+    top_n = settings.get(session, "top_n_baleias")
+    por_ciclo = settings.get(session, "perfis_por_ciclo")
+    idade_minima = settings.get(session, "perfil_idade_minutos")
+
     now = utcnow()
-    stale_handles_in_rank_order = []
+    pendentes = []
     for row in leaderboard:
         wallet = session.query(Wallet).filter_by(handle=row["handle"]).one_or_none()
         if wallet is None:
@@ -107,28 +123,22 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
         if wallet.trades_count is None:
             wallet.trades_count = row["trades_count_approx"]
 
-        stale = (
+        dentro_do_topo = row["rank"] is not None and row["rank"] <= top_n
+        velho = (
             wallet.profile_checked_at is None
-            or (now - wallet.profile_checked_at).total_seconds()
-            > config.PROFILE_REFRESH_MAX_AGE_HOURS * 3600
+            or (now - wallet.profile_checked_at).total_seconds() > idade_minima * 60
         )
-        if stale:
-            stale_handles_in_rank_order.append(row["handle"])
+        if dentro_do_topo and velho:
+            pendentes.append((row["rank"], row["handle"]))
     session.commit()
 
-    # Carteira "Emergentes" (pouco seguidores, bom historico) nao mora no
-    # topo do ranking por PnL absoluto - quem esta la ja tende a ser famosa.
-    # Por isso a amostra do ciclo pega metade do topo (onde a categoria
-    # Urgente vive) e metade do FUNDO do leaderboard (onde uma carteira
-    # habilidosa mas ainda nao seguida tem mais chance de aparecer), em vez
-    # de so avancar sequencialmente rank 1, 2, 3... - ver ADR 009.
-    half = max(1, config.PROFILE_REFRESH_TOP_N // 2)
-    top_half = stale_handles_in_rank_order[:half]
-    bottom_half = [h for h in stale_handles_in_rank_order[-half:] if h not in top_half]
-    handles_to_refresh = top_half + bottom_half
+    # mais alto no ranking primeiro: se o ciclo nao der conta de todos, quem
+    # fica de fora e quem tem menos peso no sinal.
+    pendentes.sort()
+    handles = [handle for _, handle in pendentes[:por_ciclo]]
 
-    _log(f"Atualizando perfil de {len(handles_to_refresh)} carteiras (seguidores + swaps)...")
-    for handle in handles_to_refresh:
+    _log(f"Atualizando perfil de {len(handles)} carteiras do top {top_n} (de {len(pendentes)} vencidas)...")
+    for handle in handles:
         try:
             profile = fomo_client.get_wallet_profile(ctx, handle)
         except Exception as e:
@@ -139,15 +149,9 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
         wallet.followers_count = profile["followers_count"]
         if profile["trades_count"] is not None:
             wallet.trades_count = profile["trades_count"]
-        wallet.profile_checked_at = now
-        wallet.category = signal_engine.classify_wallet(
-            {
-                "followers_count": wallet.followers_count,
-                "pnl_usd": wallet.pnl_allzeit_usd,
-                "trades_count": wallet.trades_count,
-            }
-        )
+        wallet.profile_checked_at = utcnow()
 
+        novos = 0
         for swap in profile["swaps"]:
             dedupe_key = f"{handle}:{swap['dedupe_key']}"
             exists = session.query(WalletAction).filter_by(dedupe_key=dedupe_key).one_or_none()
@@ -175,60 +179,67 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
                     dedupe_key=dedupe_key,
                 )
             )
+            novos += 1
         session.commit()
-        if wallet.category:
-            _log(f"  @{handle}: classificada como '{wallet.category}' (seguidores={wallet.followers_count}).")
+        if novos:
+            _log(f"  @{handle} (#{wallet.leaderboard_rank}): {novos} swaps novos.")
 
     return len(leaderboard)
 
 
-def try_execute_buy(
-    session, ctx, token: Token, category: str, reason: str, portfolio: str = "A", research_run_id: int | None = None
-) -> None:
-    tag = f"{category}/{portfolio}"
+def try_execute_buy(session, ctx, token: Token, motivo: str, wallet_ids: list[int]) -> str:
+    """Portoes antes de comprar, do mais barato pro mais caro: kill switch,
+    gate de validacao, teto de posicoes, filtro de memecoin, posicao ja
+    aberta, preco, e so entao o Scam Gate (que custa rede).
+
+    Retorna "decidido" (comprou ou descartou por motivo que nao muda no
+    proximo ciclo) ou "adiar" (falha de rede, kill switch, teto cheio - vale
+    tentar de novo depois). Quem chama usa isso pra decidir se ja marca a
+    acao de baleia como processada.
+    """
     if kill_switch_active():
-        _log(f"  [{tag}] kill switch ativo - nenhuma compra nova ate ser desligado na GUI.")
-        return
+        _log("  kill switch ativo - nenhuma compra nova ate ser desligado na GUI.")
+        return "adiar"
 
-    if validation.category_gate_disabled(session, category):
-        _log(f"  [{tag}] categoria desligada pelo gate de validacao (PRD.md secao 10) - so registrando, sem compra nova.")
-        return
+    if validation.category_gate_disabled(session, simulation.CATEGORIA):
+        _log("  estrategia desligada pelo gate de validacao (PRD.md secao 10) - so registrando, sem compra.")
+        return "adiar"
 
-    # Filtro de memecoin primeiro - mais barato que checar posicao (DB) e
-    # MUITO mais barato que buscar snapshot/Scam Gate (rede). O MemeAlpha
-    # tradeia memecoin, nao ETH/stablecoin/acao tokenizada so porque uma
-    # carteira trackeada tambem tem esses ativos na carteira.
-    ok, motivo = token_filter.is_probable_memecoin(token.symbol)
+    teto_posicoes = settings.get(session, "max_posicoes_abertas")
+    if teto_posicoes > 0:
+        abertas = session.query(Position).filter(Position.closed_at.is_(None)).count()
+        if abertas >= teto_posicoes:
+            _log(f"  teto de posicoes abertas atingido ({abertas}/{teto_posicoes}) - sinal registrado, sem compra.")
+            return "adiar"
+
+    # O MemeAlpha tradeia memecoin, nao ETH/stablecoin/acao tokenizada so
+    # porque uma baleia trackeada tambem tem esses ativos na carteira.
+    ok, razao = token_filter.is_probable_memecoin(token.symbol)
     if not ok:
-        _log(f"  [{tag}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin: {motivo}")
-        return
+        _log(f"  {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin: {razao}")
+        return "decidido"
 
-    decision = simulation.check_existing_position(session, token.id, category, portfolio)
-    if decision == "ignorar":
-        _log(f"  [{tag}] token {token.chain}/{token.contract_address[:10]}... ja tem posicao aberta, ignorando.")
-        return
+    if simulation.tem_posicao_aberta(session, token.id):
+        _log(f"  {token.symbol or token.contract_address[:10]} ja tem posicao aberta, ignorando.")
+        return "decidido"
 
     try:
         snapshot = fetch_and_record_snapshot(session, ctx, token)
     except Exception as e:
         _log(f"  falhou snapshot do token {token.contract_address[:10]}...: {e}")
-        return
+        return "adiar"
 
     price = snapshot.get("price_usd")
     if not price:
-        _log(f"  sem preco pra token {token.contract_address[:10]}..., pulando.")
-        return
+        _log(f"  sem preco pra {token.contract_address[:10]}..., pulando.")
+        return "adiar"
 
-    ok, motivo = token_filter.is_probable_memecoin(token.symbol, snapshot.get("market_cap_usd"))
+    ok, razao = token_filter.is_probable_memecoin(token.symbol, snapshot.get("market_cap_usd"))
     if not ok:
-        _log(f"  [{tag}] token {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin (pos-snapshot): {motivo}")
-        return
+        _log(f"  {token.chain}/{token.contract_address[:10]}... descartado pelo filtro de memecoin (pos-snapshot): {razao}")
+        return "decidido"
 
-    # sniping mira token recem-lancado de proposito - trata idade curta como
-    # INSUFFICIENT_HISTORY esperado, nao erro (PRD.md secao 4)
-    token_age_hours = 0.0 if category == "sniping" else None
-    gate = scam_gate.evaluate(ctx, token.chain, token.contract_address, token_age_hours)
-
+    gate = scam_gate.evaluate(ctx, token.chain, token.contract_address, None)
     scam_check = ScamCheck(
         token_id=token.id,
         ts=gate["ts"],
@@ -243,274 +254,142 @@ def try_execute_buy(
     session.commit()
 
     if gate["verdict"] == "BLOCKED":
-        _log(f"  [{tag}] BLOCKED pelo Scam Gate: {gate['reason']}")
-        return
+        _log(f"  BLOCKED pelo Scam Gate: {gate['reason']}")
+        return "decidido"
 
-    full_reason = f"{reason} | Scam Gate: {gate['verdict']} - {gate['reason']}"
     trade = simulation.execute_simulated_buy(
         session,
         token,
-        category,
         price_usd=price,
         liquidity_usd=snapshot.get("liquidity_usd"),
-        reason=full_reason,
+        reason=f"{motivo} | Scam Gate: {gate['verdict']} - {gate['reason']}",
         scam_check_id=scam_check.id,
-        portfolio=portfolio,
-        research_run_id=research_run_id,
+        signal_wallet_ids=wallet_ids,
         config_version_id=_current_config_version_id,
     )
     if trade:
-        _log(f"  [{tag}] COMPRA simulada: ${trade.size_usd:.2f} @ ${trade.fill_price_usd:.6f} ({gate['verdict']})")
-    else:
-        _log(f"  [{tag}] compra nao executada (banca/liquidez insuficiente).")
+        _log(f"  COMPRA simulada: {token.symbol} ${trade.size_usd:.2f} @ ${trade.fill_price_usd:.8f} ({gate['verdict']})")
+        return "decidido"
+
+    _log("  compra nao executada (banca/liquidez abaixo do minimo configurado).")
+    return "adiar"
+
+
+def processar_sinais(session, ctx) -> None:
+    candidatos = signal_engine.candidatos_de_compra(session)
+    minimo = settings.get(session, "min_baleias")
+    _log(f"Sinais: {len(candidatos)} tokens com {minimo}+ baleias comprando.")
+    for candidato in candidatos:
+        token = session.query(Token).filter_by(id=candidato["token_id"]).one()
+
+        # Marcar tira estas compras do calculo daqui pra frente. Sem isso a
+        # venda pela saida da baleia seria seguida de recompra no ciclo
+        # seguinte - a compra dela continua dentro da janela.
+        if simulation.tem_posicao_aberta(session, token.id):
+            # ja estamos dentro: sinal considerado e declinado, sem log
+            # ruidoso (e o caso mais comum de todos).
+            signal_engine.marcar_processadas(session, candidato["action_ids"])
+            continue
+
+        _log(f" {token.symbol or token.contract_address[:10]}: {candidato['motivo']}")
+        resultado = try_execute_buy(session, ctx, token, candidato["motivo"], candidato["wallet_ids"])
+        if resultado == "decidido":
+            signal_engine.marcar_processadas(session, candidato["action_ids"])
 
 
 def check_exits(session, ctx) -> None:
-    open_positions = session.query(Position).filter(Position.closed_at.is_(None)).all()
-    if not open_positions:
+    """Saida principal: as baleias que originaram a posicao comecarem a sair.
+    Take-profit, stop-loss e time-stop existem como travas configuraveis -
+    por padrao so o take-profit esta ligado (ADR 025)."""
+    abertas = session.query(Position).filter(Position.closed_at.is_(None)).all()
+    if not abertas:
         return
-    _log(f"Checando saida de {len(open_positions)} posicoes abertas...")
+    _log(f"Checando saida de {len(abertas)} posicoes abertas...")
 
-    stop_take = {
-        "urgente": (config.URGENTE_STOP_LOSS_PCT, config.URGENTE_TAKE_PROFIT_PCT_DEFAULT, None),
-        "emergentes": (config.EMERGENTE_STOP_LOSS_PCT, config.EMERGENTE_TAKE_PROFIT_PCT_DEFAULT, None),
-        "cruzamento": (
-            config.CRUZAMENTO_STOP_LOSS_PCT,
-            config.CRUZAMENTO_TAKE_PROFIT_PCT,
-            config.CRUZAMENTO_TIME_STOP_HOURS,
-        ),
-        # sniping: sem take-profit fixo aqui de proposito - PRD.md secao 5 nao
-        # define um, e herdar cegamente o da Urgente nao faz sentido (dinamica
-        # de token recem-lancado e diferente). CHUTE INICIAL generoso so pra
-        # nao deixar posicao aberta pra sempre.
-        "sniping": (-0.60, 2.00, 72),
-        # rede de seguranca - execute_relampago_flip ja vende sozinho dentro
-        # da propria janela de observacao; isto so pega o caso raro de sobrar
-        # posicao aberta (ex.: crash no meio da janela).
-        "relampago": (config.RELAMPAGO_STOP_LOSS_PCT, config.RELAMPAGO_TAKE_PROFIT_PCT, 1),
-    }
+    vender_apos = settings.get(session, "vender_apos_n_vendas")
+    take = settings.get(session, "take_profit_pct")
+    stop = settings.get(session, "stop_loss_pct")
+    time_stop_horas = settings.get(session, "time_stop_horas")
+    agora = utcnow()
 
-    now = utcnow()
-    for position in open_positions:
+    for position in abertas:
         token = session.query(Token).filter_by(id=position.token_id).one()
+
+        # o motivo mais barato primeiro: sai de query local, sem rede.
+        sairam = signal_engine.baleias_que_sairam(session, position)
+        motivo = None
+        if vender_apos > 0 and len(sairam) >= vender_apos:
+            motivo = f"baleia(s) do sinal venderam: {', '.join('@' + h for h in sairam)}"
+
+        if motivo is None and time_stop_horas > 0:
+            if (agora - position.opened_at).total_seconds() > time_stop_horas * 3600:
+                motivo = f"time-stop ({time_stop_horas:g}h)"
+
+        precisa_de_preco = motivo is not None or take > 0 or stop < 0
+        if not precisa_de_preco:
+            continue
+
         try:
             snapshot = fetch_and_record_snapshot(session, ctx, token)
         except Exception as e:
-            _log(f"  falhou snapshot pra checar saida de {token.contract_address[:10]}...: {e}")
+            _log(f"  falhou snapshot pra checar saida de {token.symbol}: {e}")
             continue
 
         price = snapshot.get("price_usd")
         if not price:
             continue
 
-        change_pct = (price - position.avg_entry_price_usd) / position.avg_entry_price_usd
-        stop, take, time_stop_hours = stop_take[position.category]
+        variacao = (price - position.avg_entry_price_usd) / position.avg_entry_price_usd
+        if motivo is None:
+            if take > 0 and variacao >= take:
+                motivo = f"take-profit ({variacao:.1%} >= {take:.0%})"
+            elif stop < 0 and variacao <= stop:
+                motivo = f"stop-loss ({variacao:.1%} <= {stop:.0%})"
+            else:
+                continue
 
-        reason = None
-        if change_pct <= stop:
-            reason = f"stop-loss ({change_pct:.1%} <= {stop:.0%})"
-        elif change_pct >= take:
-            reason = f"take-profit ({change_pct:.1%} >= {take:.0%})"
-        elif time_stop_hours and (now - position.opened_at).total_seconds() > time_stop_hours * 3600:
-            reason = f"time-stop ({time_stop_hours}h)"
-
-        if reason:
-            trade = simulation.execute_simulated_sell(
-                session,
-                token,
-                position.category,
-                price_usd=price,
-                liquidity_usd=snapshot.get("liquidity_usd"),
-                reason=f"Saida por {reason}",
-                portfolio=position.portfolio,
-            )
-            if trade:
-                _log(f"  [{position.category}/{position.portfolio}] VENDA simulada ({reason}): pnl=${trade.pnl_usd:.2f}")
-
-
-def process_portfolio_research(session, ctx):
-    """RF5 (PRD.md secao 6): 2x/dia, analisa os tokens com posicao aberta
-    (Portfolio A) e decide se a carteira B (sinal + LLM) compra/vende/segura.
-    Nunca cria posicao em token fora da whitelist, mesmo que o Claude Code
-    sugira - fecha o vetor de prompt injection via resultado de busca.
-    Retorna o ResearchRun se rodou (sucesso ou erro), None se pulou o ciclo
-    (should_run/sem radar)."""
-    if not claude_research.should_run(session, "portfolio"):
-        return None
-
-    radar = claude_research.radar_tokens(session)
-    if not radar:
-        _log("Pesquisa de portfolio: nada em posicao aberta ainda, pulando esta rodada.")
-        return None
-
-    _log(f"Rodando pesquisa de portfolio via Claude Code ({len(radar)} tokens no radar)...")
-    run = claude_research.run_portfolio_research(session)
-    if run.status != "ok":
-        _log(f"  pesquisa de portfolio falhou: {run.error_detail}")
-        return run
-
-    radar_by_address = {t.contract_address: t for t in radar}
-    for item in run.structured_output or []:
-        if not isinstance(item, dict):
-            continue
-        addr = item.get("contract_address")
-        token = radar_by_address.get(addr)
-        if token is None:
-            _log(f"  [portfolio-B] ignorando item fora da whitelist: {addr}")
-            continue
-
-        pos_a = (
-            session.query(Position)
-            .filter_by(token_id=token.id, portfolio="A")
-            .filter(Position.closed_at.is_(None))
-            .first()
+        trade = simulation.execute_simulated_sell(
+            session, token, price_usd=price,
+            liquidity_usd=snapshot.get("liquidity_usd"),
+            reason=f"Saida por {motivo}",
         )
-        if pos_a is None:
-            continue
-        category = pos_a.category
-
-        action = item.get("action")
-        confidence = item.get("confidence") or 0.0
-        justificativa = (item.get("justificativa") or "")[:300]
-
-        if action == "buy":
-            try_execute_buy(
-                session, ctx, token, category,
-                f"Research LLM (conf={confidence:.2f}): {justificativa}",
-                portfolio="B", research_run_id=run.id,
-            )
-        elif action == "sell":
-            pos_b = simulation.get_open_position(session, token.id, category, "B")
-            if pos_b is None:
-                continue
-            try:
-                snapshot = fetch_and_record_snapshot(session, ctx, token)
-            except Exception as e:
-                _log(f"  falhou snapshot pra venda sugerida pela LLM: {e}")
-                continue
-            price = snapshot.get("price_usd")
-            if not price:
-                continue
-            trade = simulation.execute_simulated_sell(
-                session, token, category, price, snapshot.get("liquidity_usd"),
-                f"Research LLM sell (conf={confidence:.2f}): {justificativa}", portfolio="B",
-            )
-            if trade:
-                _log(f"  [{category}/B] VENDA simulada (research): pnl=${trade.pnl_usd:.2f}")
-        # action == "hold": nao faz nada, de proposito
-
-    return run
+        if trade:
+            _log(f"  VENDA simulada de {token.symbol} ({motivo}): pnl=${trade.pnl_usd:.2f}")
 
 
-def process_snipe_discovery(session):
-    """RF6 (PRD.md secao 5): 2x/dia, caca lancamentos novos. So descobre e
-    registra snipe_targets - quem dispara a compra e check_snipe_triggers.
-    Retorna o ResearchRun se rodou, None se pulou (should_run)."""
-    if not claude_research.should_run(session, "snipe_discovery"):
-        return None
-    _log("Rodando caca de sniping via Claude Code...")
-    run = claude_research.run_snipe_discovery(session)
-    if run.status != "ok":
-        _log(f"  snipe discovery falhou: {run.error_detail}")
-        return run
-    n = len(run.structured_output or [])
-    _log(f"  snipe discovery: {n} candidatos brutos, ver quantos viraram snipe_targets no dashboard.")
-    return run
+def rodar_pesquisas_automaticas(session):
+    """Pesquisa por IA: CONSULTIVA (ADR 025). Nao compra, nao vende, nao
+    mexe em posicao - grava o ResearchRun pro dashboard mostrar. Ambas vem
+    desligadas por padrao; `should_run` ja checa a chave de ativacao.
 
-
-def check_snipe_triggers(session, ctx) -> None:
-    """Trigger continuo e deterministico (PRD.md secao 5) - sem LLM. Tenta
-    resolver o contrato de alvos ainda sem endereco (via busca no site) e
-    dispara a compra simulada assim que resolvido."""
-    if kill_switch_active():
-        return
-
-    pending = (
-        session.query(SnipeTarget)
-        .filter(SnipeTarget.fired_at.is_(None))
-        .filter(SnipeTarget.outcome.is_(None))
-        .all()
-    )
-    if not pending:
-        return
-    _log(f"Checando {len(pending)} alvos de sniping/relampago...")
-
-    now = utcnow()
-    for target in pending:
-        age_hours = (now - target.created_at).total_seconds() / 3600
-        if age_hours > config.SNIPE_TARGET_MAX_AGE_HOURS:
-            target.outcome = "expired"
-            session.commit()
-            _log(f"  [sniping] '{target.token_name}' expirou sem resolver contrato ({age_hours:.0f}h).")
-            continue
-
-        if not target.contract_address:
-            resolved = fomo_client.search_token_by_name(ctx, target.token_name)
-            if resolved is None:
-                continue
-            target.chain, target.contract_address = resolved
-            target.resolved_at = now
-            session.commit()
-            _log(f"  [sniping] '{target.token_name}' resolvido: {target.chain}/{target.contract_address[:10]}...")
-
-        token = get_or_create_token(session, target.chain, target.contract_address, symbol=target.token_name)
-        source = target.discovery_source or target.platform or ""
-        if target.strategy == "relampago":
-            execute_relampago_flip(session, ctx, token, f"Snipe Relampago: {source}")
+    Retorna a lista de runs que rodaram neste ciclo (vazia e o normal)."""
+    runs = []
+    if claude_research.should_run(session, "portfolio"):
+        radar = claude_research.radar_tokens(session)
+        if radar:
+            _log(f"Pesquisa de portfolio via Claude Code ({len(radar)} tokens no radar)...")
+            runs.append(claude_research.run_portfolio_research(session))
         else:
-            try_execute_buy(session, ctx, token, "sniping", f"Snipe: {source}")
-        target.fired_at = now
-        target.outcome = "fired"
-        session.commit()
+            _log("Pesquisa de portfolio: nada em posicao aberta, pulando a rodada.")
 
+    if claude_research.should_run(session, "snipe_discovery"):
+        _log("Caca de sniping via Claude Code...")
+        runs.append(claude_research.run_snipe_discovery(session))
 
-def execute_relampago_flip(session, ctx, token: Token, reason: str) -> None:
-    """Segundo sniper (ADR 020): compra e tenta vender quase no mesmo
-    instante, pra pegar so o pump inicial de um lancamento. Ao contrario do
-    resto do runner, a janela de observacao roda AQUI DENTRO (bloqueando o
-    ciclo por ate RELAMPAGO_MAX_HOLD_SECONDS) - esperar o proximo ciclo do
-    loop (~10 min) seria devagar demais pro proposito. Se mais de um alvo
-    relampago disparar no mesmo ciclo, um espera o outro - aceito por ora."""
-    try_execute_buy(session, ctx, token, "relampago", reason)
-    position = simulation.get_open_position(session, token.id, "relampago", "A")
-    if position is None:
-        return  # nao comprou (bloqueado pelo Scam Gate, filtrado, banca insuficiente...)
+    for run in runs:
+        if run.status == "ok":
+            _log(f"  pesquisa '{run.run_type}' ok ({run.duration_seconds:.0f}s, ${run.cost_usd or 0:.2f}) - ver no dashboard.")
+        else:
+            _log(f"  pesquisa '{run.run_type}' falhou: {run.error_detail}")
 
-    _log(f"  [relampago] comprado, observando por ate {config.RELAMPAGO_MAX_HOLD_SECONDS}s pra vender...")
-    deadline = time.monotonic() + config.RELAMPAGO_MAX_HOLD_SECONDS
-    while time.monotonic() < deadline:
-        time.sleep(config.RELAMPAGO_POLL_SECONDS)
-        try:
-            snapshot = fetch_and_record_snapshot(session, ctx, token)
-        except Exception as e:
-            _log(f"  [relampago] falhou snapshot durante a observacao: {e}")
-            continue
-        price = snapshot.get("price_usd")
-        if not price:
-            continue
-        change_pct = (price - position.avg_entry_price_usd) / position.avg_entry_price_usd
-        if change_pct >= config.RELAMPAGO_TAKE_PROFIT_PCT or change_pct <= config.RELAMPAGO_STOP_LOSS_PCT:
-            break
+    falhas = [r for r in runs if r.status == "erro"]
+    if falhas:
+        detalhe = "; ".join(f"{r.run_type}: {r.error_detail}" for r in falhas)
+        alerts.raise_alert(session, "llm_failed", f"Pesquisa via Claude Code falhou - {detalhe}")
+    elif any(r.status == "ok" for r in runs):
+        alerts.resolve_alert(session, "llm_failed")
 
-    try:
-        snapshot = fetch_and_record_snapshot(session, ctx, token)
-        price = snapshot.get("price_usd")
-    except Exception:
-        price = None
-
-    if not price:
-        _log("  [relampago] sem preco final pra vender - fica pro check_exits normal como rede de seguranca.")
-        return
-
-    trade = simulation.execute_simulated_sell(
-        session, token, "relampago", price, snapshot.get("liquidity_usd"),
-        "Flip relampago - fim da janela de observacao", portfolio="A",
-    )
-    if trade:
-        _log(f"  [relampago] VENDA (flip): pnl=${trade.pnl_usd:.2f}")
-
-
-_consecutive_empty_leaderboard = 0  # estado do processo, nao persiste entre reinicios - ver ADR 022
+    return runs
 
 
 def _ensure_fomo_session(session) -> bool:
@@ -540,15 +419,14 @@ def run_cycle() -> None:
     session = get_session()
     try:
         _current_config_version_id = config_versioning.get_or_create_active_version(session).id
-        for cat in validation.CATEGORIES:
-            validation.check_and_apply_gate(session, cat)
+        validation.check_and_apply_gate(session, simulation.CATEGORIA)
 
         if not _ensure_fomo_session(session):
             return
 
         with fomo_client.browser_context() as ctx:
-            leaderboard_count = ingest_leaderboard_and_profiles(session, ctx)
-            if leaderboard_count == 0:
+            lidas = ingest_leaderboard_and_profiles(session, ctx)
+            if lidas == 0:
                 _consecutive_empty_leaderboard += 1
             else:
                 _consecutive_empty_leaderboard = 0
@@ -561,38 +439,8 @@ def run_cycle() -> None:
                 alerts.resolve_alert(session, "empty_data")
 
             check_exits(session, ctx)
-
-            cruzamento = signal_engine.compute_cruzamento_candidates(session)
-            _log(f"Candidatos Cruzamento: {len(cruzamento)}")
-            for c in cruzamento:
-                if c["side"] != "buy":
-                    continue  # venda por cruzamento fecha posicao existente, ja coberta em check_exits via stop/take/time; v1 nao vende a mercado so por sinal contrario
-                token = session.query(Token).filter_by(id=c["token_id"]).one()
-                try_execute_buy(session, ctx, token, "cruzamento", c["reason"])
-
-            wallet_candidates = signal_engine.compute_wallet_category_candidates(session)
-            _log(f"Candidatos Urgente/Emergentes: {len(wallet_candidates)}")
-            for c in wallet_candidates:
-                action = session.query(WalletAction).filter_by(id=c["wallet_action_id"]).one()
-                if action.processed:
-                    continue
-                token = session.query(Token).filter_by(id=c["token_id"]).one()
-                try_execute_buy(session, ctx, token, c["category"], c["reason"])
-                action.processed = True
-                session.commit()
-
-            check_snipe_triggers(session, ctx)
-
-            portfolio_run = process_portfolio_research(session, ctx)
-            snipe_run = process_snipe_discovery(session)
-            # None = ciclo pulado (nao era hora / sem radar), nao mexe no alerta
-            # existente; so ok/erro decide o estado do alerta de falha do LLM.
-            failed_runs = [r for r in (portfolio_run, snipe_run) if r is not None and r.status == "erro"]
-            if failed_runs:
-                detalhe = "; ".join(f"{r.run_type}: {r.error_detail}" for r in failed_runs)
-                alerts.raise_alert(session, "llm_failed", f"Pesquisa via Claude Code falhou - {detalhe}")
-            elif any(r is not None and r.status == "ok" for r in (portfolio_run, snipe_run)):
-                alerts.resolve_alert(session, "llm_failed")
+            processar_sinais(session, ctx)
+            rodar_pesquisas_automaticas(session)
 
         _log("Ciclo concluido.")
     finally:

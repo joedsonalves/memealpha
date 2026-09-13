@@ -137,6 +137,9 @@ class Position(Base):
     avg_entry_price_usd: Mapped[float] = mapped_column(Float, default=0.0)
     opened_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # ids das carteiras que dispararam a entrada. A saida principal depende
+    # disto: vende quando uma DELAS vender (nao qualquer carteira do site).
+    signal_wallet_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("token_id", "category", "portfolio", name="uq_open_position_per_category_portfolio"),
@@ -298,3 +301,19 @@ class CategoryGate(Base):
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Setting(Base):
+    """Configuracao editavel em runtime, pelo dashboard - o que antes era
+    constante no config.py e so mudava com edicao de codigo e restart.
+
+    Guardado como texto e convertido na leitura (backend/settings.py tem as
+    definicoes: tipo, default, rotulo e ajuda). Uma linha por chave; chave
+    que nao existe aqui cai no default da definicao.
+    """
+
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

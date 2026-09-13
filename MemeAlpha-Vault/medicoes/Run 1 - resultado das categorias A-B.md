@@ -4,12 +4,14 @@ tags: [medicao]
 
 # Run 1 — resultado da Fase 1 (categorias + portfólios A/B)
 
-Primeira run de verdade, congelada antes da virada para **banca única + regra das 3 baleias do top
-30**. Isto aqui é o registro que sobrevive: os dados brutos estão fora do git (`data/` é ignorado),
-em `data/arquivo/2026-09-13 - fase1 categorias A-B/` — cópia integral do banco, um CSV por tabela e
-o `config_vigente.json` com os limiares que geraram estes números.
+Primeira run de verdade, encerrada na virada para **banca única + regra das baleias do top N**
+([[../decisoes/ADR 025 - Banca unica, regra das baleias do top 30 e configuracao editavel]]). Isto
+aqui é o registro que sobrevive: os dados brutos estão fora do git (`data/` é ignorado), em
+`data/arquivo/` — **duas** pastas, `2026-09-13 - fase1 categorias A-B` (com as posições ainda
+abertas) e `... (fechada)` (depois de fechar tudo a preço de mercado). Cada uma tem cópia integral
+do banco, um CSV por tabela e o `config_vigente.json`.
 
-**Período:** 10/09/2026 13:06 → 13/09/2026 13:34 (~3 dias, ciclo de 10 min).
+**Período:** 10/09/2026 13:06 → 13/09/2026 14:44 (~3 dias, ciclo de 10 min).
 
 ## Configuração que gerou estes números
 
@@ -23,27 +25,31 @@ cruzamento).
 
 | | |
 |---|---|
-| Trades | 78 (63 compras, 15 vendas) |
-| Posições fechadas | 15 — **1 ganho, 14 perdas** |
-| PnL realizado | **−$1.280,31** |
-| Posições ainda abertas no corte | 48, custo de $8.164,49 |
-| Caixa somado | $70.555,20 de $80.000 |
-| Tokens vistos | 122 · Carteiras trackeadas | 142 (83 classificadas) |
+| Trades | 126 (63 compras, 63 vendas) |
+| Posições fechadas | 63 — **17 ganhos, 46 perdas** |
+| PnL final | **−$1.826,77** sobre $80.000 (−2,3%) |
+| Caixa final | $78.173,23 |
+| Tokens vistos | 122 · Carteiras trackeadas: 142 |
 | Scam Gate | 123 CLEAN · 47 SUSPECT · 28 BLOCKED |
 | Pesquisa Claude Code | 4 rodadas, todas ok, $2,39 no total |
 
 **Por gatilho de saída:** 12 stop-loss (−$1.270,48), 2 time-stop (−$150,67), 1 take-profit
-(+$140,83, UBIK a +106,6%).
+(+$140,83, UBIK a +106,6%) — e 48 fechadas a preço de mercado pela própria migração (−$546,46).
+Ou seja: **das 15 saídas que a estratégia decidiu sozinha, 14 foram perda.** As outras 48 não
+chegaram a ter desfecho próprio; foram encerradas por decisão nossa, não por sinal.
 
 **Por gatilho de entrada:** 41 compras vieram da Urgente (uma carteira basta), 14 da LLM no
 portfólio B, 8 do Cruzamento.
 
 ## O que os baselines disseram (o número que importa)
 
-Média dos 15 trades fechados: bot em linha com o **buy-and-hold** do próprio token (−34,6% médio),
-mas a **cesta aleatória** de outros tokens trackeados fez **−1,6%**. Ou seja: nesta janela, comprar
-memecoin genérica teria perdido ~20x menos que seguir o sinal. Com 15 trades não dá para concluir
-nada (o gate exige 100 — `VALIDATION_GATE_MIN_TRADES`), mas é a direção contrária à hipótese.
+Média dos 63 trades fechados: **buy-and-hold** do próprio token −12,8%, **cesta aleatória** de
+outros tokens trackeados −6,3%. O mercado inteiro caiu na janela, e a cesta genérica caiu menos que
+os tokens que o bot escolheu. Nas 15 saídas decididas pela estratégia o contraste era ainda pior
+(buy-and-hold −34,6%, cesta −1,6%).
+
+Com 63 trades ainda não dá para concluir (o gate exige 100), mas a direção é contrária à hipótese:
+nesta janela, comprar memecoin genérica teria perdido menos que seguir o sinal.
 
 ## Ressalvas honestas sobre estes números
 

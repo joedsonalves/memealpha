@@ -17,3 +17,7 @@ virou duas perguntas separadas:
 comparar configurações diferentes contra o PnL simulado resultante, por categoria — não travar um
 número agora por achismo. Ver [[Historico de pesquisa e sniping]] para onde esse histórico fica
 registrado.
+
+---
+
+**Encerrada pelo [[../decisoes/ADR 025 - Banca unica, regra das baleias do top 30 e configuracao editavel|ADR 025]]:** a categoria Cruzamento (score ponderado com decay) deixou de existir. A pergunta equivalente na dinâmica nova é mais simples e está aberta: **quantas baleias do top N concordando é sinal de verdade, e não coincidência?** Começou em 2, editável no dashboard (`min_baleias`). Método: com trades suficientes, comparar o resultado por número de baleias do sinal — a informação está em `Position.signal_wallet_ids`.

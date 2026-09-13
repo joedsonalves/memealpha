@@ -2,10 +2,11 @@
 
 ## O que é
 
-Bot de trade de memecoins com tracking cruzado de baleias (fomo.family), checagem anti-scam
-(bubblemaps.io), caça de sniping e pesquisa periódica via Claude Code — tudo operando sobre banca
-fictícia enquanto o app está em desenvolvimento. Ver `PRD.md` para o desenho completo e
-`MemeAlpha-Vault/` para o histórico de decisões.
+Bot de trade de memecoins que segue as baleias do topo do leaderboard do fomo.family (N delas
+compram o mesmo token → compra; a primeira sai → vende), com checagem anti-scam (bubblemaps.io) e
+pesquisa por IA consultiva via Claude Code — tudo sobre banca fictícia enquanto o app está em
+desenvolvimento. Ver `PRD.md` para o desenho original, `MemeAlpha-Vault/decisoes/ADR 025` para a
+dinâmica atual (que substituiu boa parte dele) e `MemeAlpha-Vault/` para o histórico completo.
 
 ## Antes de mexer
 
@@ -36,12 +37,20 @@ Ver `MemeAlpha-Vault/Arquitetura.md` para o detalhe e os ADRs em `MemeAlpha-Vaul
 
 - **Backend**: Python (FastAPI). Navegador headless próprio (Playwright, cookies persistidos) para
   o tracking contínuo de baleias e a checagem no bubblemaps — roda sozinho, sem depender de sessão
-  de chat. Scheduler dispara `claude --dangerously-skip-permissions` duas vezes por dia para as
-  duas tarefas de pesquisa (portfólio trackeado e caça de sniping), usando Agent-Reach para
-  varredura de redes sociais/web.
-- **Frontend**: TypeScript + React. Visual futurista, terminal de trade.
-- **Dados**: banca fictícia, histórico de sinais/decisões/resultados e histórico de caça de
-  sniping em storage local (SQLite), fora do git.
+  de chat. O login no fomo.family abre sozinho quando a sessão vence (ADR 023).
+- **Configuração**: o que governa a estratégia vive em `backend/settings.py` + tabela `settings`,
+  editável no dashboard e lida no momento do uso (`settings.get(session, ...)` — nunca cachear em
+  variável de módulo). `config.py` guarda só o que não muda em runtime.
+- **Pesquisa por IA**: `claude --dangerously-skip-permissions` para portfólio, caça de sniping e
+  whitelist de lançamento, usando Agent-Reach. Todas **opt-in e consultivas** — nenhuma abre ou
+  fecha posição.
+- **Frontend**: `backend/static/index.html` servido pela própria API - HTML/CSS/JS puro, sem
+  build. Visual futurista de terminal de trade, com light mode (ADR 017). O PRD falava em
+  TypeScript + React; não foi por aí, e não houve motivo pra mudar isso.
+- **Dados**: banca fictícia única, histórico de sinais/decisões/resultados e dado coletado
+  (snapshots de preço, ações de baleia) em SQLite local, fora do git. Antes de mudar a dinâmica,
+  arquivar: `python -m scripts.arquivar_run "nome"` grava banco + CSVs + config em
+  `data/arquivo/`.
 
 ## Ferramentas de apoio ao desenvolvimento (não fazem parte do runtime do bot)
 

@@ -8,12 +8,21 @@ Abre http://localhost:8420
 import os
 import threading
 
-from fastapi import FastAPI
+from fastapi import Body, FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 
-from . import config, secrets_crypto, session_login, validation
+from . import (
+    claude_research,
+    config,
+    secrets_crypto,
+    session_login,
+    settings,
+    signal_engine,
+    simulation,
+    validation,
+)
 from .db import get_session, init_db
 from .models import (
     Alert,
@@ -52,46 +61,39 @@ def _token_label(token: Token) -> dict:
 def get_state():
     session = get_session()
     try:
-        bancas = {
-            f"{w.category}:{w.portfolio}": w.cash_usd for w in session.query(FictitiousWallet).all()
-        }
-        open_positions = session.query(Position).filter(Position.closed_at.is_(None)).count()
-        total_trades = session.query(Trade).count()
-        classified_wallets = session.query(Wallet).filter(Wallet.category.isnot(None)).count()
-        urgente_count = session.query(Wallet).filter_by(category="urgente").count()
-        emergentes_count = session.query(Wallet).filter_by(category="emergentes").count()
-        total_actions = session.query(WalletAction).count()
-        resolved_actions = session.query(WalletAction).filter_by(resolved=True).count()
-        scam_checks_total = session.query(ScamCheck).count()
-        scam_blocked = session.query(ScamCheck).filter_by(verdict="BLOCKED").count()
-        scam_suspect = session.query(ScamCheck).filter_by(verdict="SUSPECT").count()
-        scam_clean = session.query(ScamCheck).filter_by(verdict="CLEAN").count()
-        research_runs_total = session.query(ResearchRun).count()
-        claude_cost_total_usd = session.query(func.sum(ResearchRun.cost_usd)).scalar() or 0.0
-        snipe_targets_total = session.query(SnipeTarget).count()
-        snipe_targets_fired = session.query(SnipeTarget).filter_by(outcome="fired").count()
-        alerts_open = session.query(Alert).filter(Alert.resolved_at.is_(None)).count()
+        wallet = simulation.get_fictitious_wallet(session)
+        open_positions = session.query(Position).filter(Position.closed_at.is_(None)).all()
+        custo_aberto = sum(p.quantity * p.avg_entry_price_usd for p in open_positions)
+        pnl_realizado = session.query(func.sum(Trade.pnl_usd)).filter(Trade.side == "sell").scalar() or 0.0
+        top_n = settings.get(session, "top_n_baleias")
 
         return {
-            "bancas": bancas,
-            "open_positions": open_positions,
-            "total_trades": total_trades,
-            "classified_wallets": classified_wallets,
-            "urgente_count": urgente_count,
-            "emergentes_count": emergentes_count,
-            "cruzamento_count": 0,
-            "wallet_actions_total": total_actions,
-            "wallet_actions_resolved": resolved_actions,
-            "scam_checks_total": scam_checks_total,
-            "scam_blocked": scam_blocked,
-            "scam_suspect": scam_suspect,
-            "scam_clean": scam_clean,
-            "research_runs_total": research_runs_total,
-            "claude_cost_total_usd": claude_cost_total_usd,
-            "snipe_targets_total": snipe_targets_total,
-            "snipe_targets_fired": snipe_targets_fired,
-            "alerts_open": alerts_open,
+            "caixa_usd": wallet.cash_usd,
+            "custo_posicoes_abertas_usd": custo_aberto,
+            "pnl_realizado_usd": pnl_realizado,
+            "banca_inicial_usd": settings.get(session, "banca_inicial_usd"),
+            "posicoes_abertas": len(open_positions),
+            "max_posicoes_abertas": settings.get(session, "max_posicoes_abertas"),
+            "total_trades": session.query(Trade).count(),
+            "trades_fechados": session.query(Trade).filter_by(side="sell").count(),
+            "baleias_no_top": (
+                session.query(Wallet)
+                .filter(Wallet.leaderboard_rank.isnot(None), Wallet.leaderboard_rank <= top_n)
+                .count()
+            ),
+            "top_n_baleias": top_n,
+            "carteiras_trackeadas": session.query(Wallet).count(),
+            "wallet_actions_total": session.query(WalletAction).count(),
+            "wallet_actions_resolved": session.query(WalletAction).filter_by(resolved=True).count(),
+            "scam_blocked": session.query(ScamCheck).filter_by(verdict="BLOCKED").count(),
+            "scam_suspect": session.query(ScamCheck).filter_by(verdict="SUSPECT").count(),
+            "scam_clean": session.query(ScamCheck).filter_by(verdict="CLEAN").count(),
+            "research_runs_total": session.query(ResearchRun).count(),
+            "claude_cost_total_usd": session.query(func.sum(ResearchRun.cost_usd)).scalar() or 0.0,
+            "snipe_targets_total": session.query(SnipeTarget).count(),
+            "alerts_open": session.query(Alert).filter(Alert.resolved_at.is_(None)).count(),
             "kill_switch": os.path.exists(config.KILL_SWITCH_PATH),
+            "estrategia_desligada": validation.category_gate_disabled(session, simulation.CATEGORIA),
         }
     finally:
         session.close()
@@ -154,14 +156,19 @@ def get_positions():
         out = []
         for p in positions:
             token = session.query(Token).filter_by(id=p.token_id).one()
+            handles = [
+                w.handle
+                for w in session.query(Wallet).filter(Wallet.id.in_(p.signal_wallet_ids or [])).all()
+            ]
             out.append(
                 {
-                    "category": p.category,
-                    "portfolio": p.portfolio,
                     "quantity": p.quantity,
                     "avg_entry_price_usd": p.avg_entry_price_usd,
+                    "custo_usd": p.quantity * p.avg_entry_price_usd,
                     "opened_at": p.opened_at.isoformat(),
                     "token": _token_label(token),
+                    "baleias": handles,
+                    "baleias_que_sairam": signal_engine.baleias_que_sairam(session, p),
                 }
             )
         return out
@@ -170,24 +177,27 @@ def get_positions():
 
 
 @app.get("/api/wallets")
-def get_wallets(limit: int = 200):
+def get_wallets(limit: int = 50):
+    """As baleias que contam pro sinal hoje: as do top N do leaderboard."""
     session = get_session()
     try:
+        top_n = settings.get(session, "top_n_baleias")
         wallets = (
             session.query(Wallet)
-            .filter(Wallet.category.isnot(None))
-            .order_by(Wallet.pnl_allzeit_usd.desc())
+            .filter(Wallet.leaderboard_rank.isnot(None), Wallet.leaderboard_rank <= top_n)
+            .order_by(Wallet.leaderboard_rank)
             .limit(limit)
             .all()
         )
         return [
             {
+                "rank": w.leaderboard_rank,
                 "handle": w.handle,
                 "display_name": w.display_name,
-                "category": w.category,
                 "followers_count": w.followers_count,
                 "pnl_allzeit_usd": w.pnl_allzeit_usd,
                 "trades_count": w.trades_count,
+                "profile_checked_at": w.profile_checked_at.isoformat() if w.profile_checked_at else None,
             }
             for w in wallets
         ]
@@ -239,6 +249,72 @@ def get_research_runs(limit: int = 20):
         session.close()
 
 
+@app.get("/api/research_runs/{run_id}")
+def get_research_run(run_id: int):
+    """A resposta inteira da pesquisa - e isto que o dashboard abre na tela
+    quando voce clica numa rodada (prompt enviado, JSON estruturado e o texto
+    cru que o Claude Code devolveu)."""
+    session = get_session()
+    try:
+        run = session.query(ResearchRun).filter_by(id=run_id).one_or_none()
+        if run is None:
+            return {"erro": "rodada nao encontrada"}
+        return {
+            "id": run.id,
+            "ts": run.ts.isoformat(),
+            "run_type": run.run_type,
+            "status": run.status,
+            "error_detail": run.error_detail,
+            "duration_seconds": run.duration_seconds,
+            "cost_usd": run.cost_usd,
+            "prompt_sent": run.prompt_sent,
+            "structured_output": run.structured_output,
+            "raw_response": run.raw_response,
+        }
+    finally:
+        session.close()
+
+
+# Uma pesquisa manual de cada vez: a chamada demora minutos e o botao do
+# dashboard nao deve conseguir disparar cinco processos do Claude Code em
+# paralelo por impaciencia.
+_pesquisa_em_curso: str | None = None
+
+
+def _rodar_pesquisa(run_type: str) -> None:
+    global _pesquisa_em_curso
+    session = get_session()
+    try:
+        claude_research.EXECUTORES[run_type](session)
+    except Exception as exc:  # nunca derruba a thread em silencio
+        print(f"[api] pesquisa manual '{run_type}' falhou: {exc}", flush=True)
+    finally:
+        session.close()
+        _pesquisa_em_curso = None
+
+
+@app.post("/api/research/run")
+def post_research_run(run_type: str = "portfolio"):
+    """Dispara uma pesquisa AGORA, independente de estar ligada no automatico
+    - manual e manual. Volta na hora; o dashboard acompanha pela lista."""
+    global _pesquisa_em_curso
+    if run_type not in claude_research.EXECUTORES:
+        return {"iniciada": False, "detalhe": f"tipo desconhecido: {run_type}"}
+    if _pesquisa_em_curso:
+        return {"iniciada": False, "detalhe": f"ja tem uma pesquisa rodando ({_pesquisa_em_curso})."}
+    if claude_research.find_cli() is None:
+        return {"iniciada": False, "detalhe": "CLI do Claude Code nao encontrado no PATH."}
+
+    _pesquisa_em_curso = run_type
+    threading.Thread(target=_rodar_pesquisa, args=(run_type,), daemon=True).start()
+    return {"iniciada": True, "detalhe": f"pesquisa '{run_type}' rodando - leva alguns minutos."}
+
+
+@app.get("/api/research/status")
+def get_research_status():
+    return {"em_curso": _pesquisa_em_curso, "cli_disponivel": claude_research.find_cli() is not None}
+
+
 @app.get("/api/snipe_targets")
 def get_snipe_targets(limit: int = 50):
     session = get_session()
@@ -265,36 +341,35 @@ def get_snipe_targets(limit: int = 50):
         session.close()
 
 
-@app.get("/api/config")
-def get_config():
-    """Targets/limiares atuais por categoria - so leitura por enquanto (o
-    usuario pediu pra ver antes de editar; ajustar isso via UI e trabalho
-    futuro, ver PRD.md secao 14 e MemeAlpha-Vault/medicoes/)."""
-    return {
-        "urgente": {
-            "take_profit_pct": config.URGENTE_TAKE_PROFIT_PCT_DEFAULT,
-            "stop_loss_pct": config.URGENTE_STOP_LOSS_PCT,
-            "max_position_pct_of_bankroll": config.URGENTE_MAX_POSITION_PCT_OF_BANKROLL,
-            "min_followers": config.URGENTE_MIN_FOLLOWERS,
-        },
-        "emergentes": {
-            "take_profit_pct": config.EMERGENTE_TAKE_PROFIT_PCT_DEFAULT,
-            "stop_loss_pct": config.EMERGENTE_STOP_LOSS_PCT,
-            "max_position_pct_of_bankroll": config.EMERGENTE_MAX_POSITION_PCT_OF_BANKROLL,
-            "max_followers": config.EMERGENTE_MAX_FOLLOWERS,
-        },
-        "cruzamento": {
-            "take_profit_pct": config.CRUZAMENTO_TAKE_PROFIT_PCT,
-            "stop_loss_pct": config.CRUZAMENTO_STOP_LOSS_PCT,
-            "time_stop_hours": config.CRUZAMENTO_TIME_STOP_HOURS,
-            "max_position_pct_of_bankroll": config.CRUZAMENTO_MAX_POSITION_PCT_OF_BANKROLL,
-            "min_wallets": config.CRUZAMENTO_MIN_WALLETS,
-            "score_buy_threshold": config.CRUZAMENTO_SCORE_BUY_THRESHOLD,
-            "score_sell_threshold": config.CRUZAMENTO_SCORE_SELL_THRESHOLD,
-        },
-        "min_pnl_comprovado_usd": config.CATEGORIA_MIN_PNL_USD,
-        "min_trades_comprovado": config.CATEGORIA_MIN_TRADES,
-    }
+@app.get("/api/settings")
+def get_settings():
+    """Definicoes + valores atuais. O dashboard monta o formulario a partir
+    disto - nao ha lista de campos duplicada no HTML."""
+    session = get_session()
+    try:
+        return settings.para_formulario(session)
+    finally:
+        session.close()
+
+
+@app.post("/api/settings")
+def post_settings(valores: dict[str, str] = Body(...)):
+    """Grava so as chaves enviadas. Valor invalido nao derruba o resto: volta
+    no campo `erros` e os outros sao gravados normalmente."""
+    session = get_session()
+    try:
+        gravados, erros = {}, {}
+        for key, valor in valores.items():
+            if key not in settings.POR_CHAVE:
+                erros[key] = "chave desconhecida"
+                continue
+            try:
+                gravados[key] = settings.set(session, key, valor)
+            except (TypeError, ValueError):
+                erros[key] = f"valor invalido: {valor!r}"
+        return {"gravados": gravados, "erros": erros}
+    finally:
+        session.close()
 
 
 @app.get("/api/alerts")
@@ -354,36 +429,6 @@ def get_config_versions(limit: int = 20):
             }
             for v in versions
         ]
-    finally:
-        session.close()
-
-
-@app.get("/api/portfolio_comparison")
-def get_portfolio_comparison():
-    """Item 8 do raio-X do ADR 021: compara Portfolio A (sinal puro) vs B
-    (sinal + Claude Code) por categoria - responde "a LLM ajudou ou
-    atrapalhou?" em vez de deixar os dois numeros soltos em bancas separadas."""
-    session = get_session()
-    try:
-        out = []
-        for cat in ["urgente", "emergentes", "cruzamento"]:
-            row = {"category": cat}
-            for portfolio in ("A", "B"):
-                sells = (
-                    session.query(Trade)
-                    .filter_by(category=cat, portfolio=portfolio, side="sell")
-                    .all()
-                )
-                n = len(sells)
-                net_pnl = sum(t.pnl_usd or 0.0 for t in sells)
-                wins = sum(1 for t in sells if (t.pnl_usd or 0.0) > 0)
-                row[portfolio] = {
-                    "n_trades": n,
-                    "net_pnl_usd": net_pnl,
-                    "win_rate": (wins / n) if n else None,
-                }
-            out.append(row)
-        return out
     finally:
         session.close()
 

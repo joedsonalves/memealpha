@@ -1,0 +1,167 @@
+"""Configuracao editavel em runtime (tabela `settings`), em vez de constante
+no config.py.
+
+Antes, mudar "quantas baleias disparam a compra" era editar codigo e
+reiniciar os dois processos. Aqui cada parametro tem UMA definicao - tipo,
+default, rotulo, ajuda, grupo - e disso sai tudo: a leitura tipada no
+backend, o formulario do dashboard e a validacao. Adicionar um botao novo de
+configuracao e acrescentar uma linha em DEFINICOES, nada mais.
+
+Regra pratica: leia sempre no momento do uso (`settings.get(session, ...)`),
+nunca guarde o valor em variavel de modulo - o usuario pode mudar o numero
+no dashboard no meio de um ciclo e a intencao e que valha no ciclo seguinte.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from . import config
+from .models import Setting
+
+
+@dataclass(frozen=True)
+class Definicao:
+    key: str
+    tipo: str  # "int" | "float" | "bool" | "pct" | "str"
+    default: Any
+    rotulo: str
+    ajuda: str
+    grupo: str
+
+
+# pct = porcentagem: o usuario digita 5 e o codigo recebe 0.05. Ninguem
+# precisa lembrar de dividir por 100 no lugar errado.
+DEFINICOES: list[Definicao] = [
+    # --- Sinal de compra ---
+    Definicao("top_n_baleias", "int", 30, "Top N do leaderboard",
+              "Só carteiras dentro deste ranking contam como baleia.", "Compra"),
+    Definicao("min_baleias", "int", 2, "Baleias para comprar",
+              "Quantas baleias distintas do top N comprando o mesmo token disparam a compra.", "Compra"),
+    Definicao("janela_sinal_horas", "float", 6.0, "Janela do sinal (horas)",
+              "As compras das baleias precisam ter sido vistas dentro desta janela para contarem juntas.", "Compra"),
+    Definicao("max_posicoes_abertas", "int", 20, "Máximo de posições abertas",
+              "Trava de risco: 0 desliga o limite. Impede a banca inteira virar 50 posições minúsculas.", "Compra"),
+
+    # --- Tamanho da entrada ---
+    Definicao("stake_pct_banca", "pct", 0.05, "Stake: % da banca",
+              "Percentual do caixa livre por entrada. Encolhe sozinho quando a banca cai.", "Stake"),
+    Definicao("stake_teto_usd", "float", 500.0, "Stake: teto em US$",
+              "Teto por entrada, em dólar. 0 remove o teto.", "Stake"),
+    Definicao("stake_minimo_usd", "float", 10.0, "Stake: mínimo em US$",
+              "Abaixo disto não vale a pena entrar - o sinal é registrado mas não compra.", "Stake"),
+
+    # --- Saida ---
+    Definicao("vender_apos_n_vendas", "int", 1, "Vender após N baleias venderem",
+              "Quantas das baleias que originaram a posição precisam vender para o bot sair. 1 = sai com a primeira.", "Venda"),
+    Definicao("take_profit_pct", "pct", 30.0, "Take-profit (%)",
+              "Realiza o lucro neste patamar. 3000 = +3000%. 0 desliga.", "Venda"),
+    Definicao("stop_loss_pct", "pct", 0.0, "Stop-loss (%)",
+              "Perda máxima antes de sair. 0 = desligado (é o padrão desta estratégia).", "Venda"),
+    Definicao("time_stop_horas", "float", 0.0, "Time-stop (horas)",
+              "Fecha a posição depois deste tempo, independente de preço. 0 = desligado.", "Venda"),
+
+    # --- Banca ---
+    Definicao("banca_inicial_usd", "float", float(config.FICTITIOUS_STARTING_CASH_USD), "Banca inicial (US$)",
+              "Valor usado quando a banca é zerada. Não altera o caixa atual sozinho.", "Banca"),
+
+    # --- Pesquisa por IA (Claude Code) ---
+    Definicao("pesquisa_portfolio_ativa", "bool", False, "Pesquisa de portfólio automática",
+              "Análise periódica dos tokens em posição aberta. Hoje é só consultiva: não compra nem vende sozinha.", "Pesquisa IA"),
+    Definicao("pesquisa_sniping_ativa", "bool", False, "Caça de sniping automática",
+              "Busca periódica por lançamentos candidatos. Também consultiva - só lista candidatos.", "Pesquisa IA"),
+    Definicao("pesquisa_intervalo_horas", "float", 24.0, "Intervalo entre pesquisas (horas)",
+              "Vale para as duas pesquisas automáticas acima.", "Pesquisa IA"),
+    Definicao("pesquisa_teto_usd", "float", config.CLAUDE_MAX_BUDGET_USD, "Teto de custo por pesquisa (US$)",
+              "Limite de gasto por chamada do Claude Code.", "Pesquisa IA"),
+
+    # --- Coleta ---
+    Definicao("perfis_por_ciclo", "int", 30, "Perfis lidos por ciclo",
+              "Quantas carteiras do top N o bot visita por ciclo. Mais = sinal mais fresco, ciclo mais lento.", "Coleta"),
+    Definicao("perfil_idade_minutos", "float", 20.0, "Idade mínima para revisitar (min)",
+              "Não revisita um perfil lido há menos que isto.", "Coleta"),
+
+    # --- Honestidade ---
+    Definicao("gate_validacao_ativo", "bool", True, "Gate de validação automático",
+              "Desliga a estratégia sozinho se, com trades suficientes, ela não bater as baselines. É a trava anti-autoengano.", "Honestidade"),
+    Definicao("gate_min_trades", "int", config.VALIDATION_GATE_MIN_TRADES, "Trades mínimos para o gate",
+              "Antes disto o gate nunca desliga nada - amostra pequena demais para concluir.", "Honestidade"),
+]
+
+POR_CHAVE = {d.key: d for d in DEFINICOES}
+
+
+def _converter(definicao: Definicao, bruto: str) -> Any:
+    if definicao.tipo == "int":
+        return int(float(bruto))
+    if definicao.tipo == "float":
+        return float(bruto)
+    if definicao.tipo == "pct":
+        return float(bruto) / 100.0
+    if definicao.tipo == "bool":
+        return str(bruto).strip().lower() in ("1", "true", "sim", "on", "yes")
+    return bruto
+
+
+def _serializar(definicao: Definicao, valor: Any) -> str:
+    if definicao.tipo == "pct":
+        return str(float(valor) * 100.0)
+    if definicao.tipo == "bool":
+        return "true" if valor else "false"
+    return str(valor)
+
+
+def get(session: Session, key: str) -> Any:
+    definicao = POR_CHAVE[key]
+    linha = session.query(Setting).filter_by(key=key).one_or_none()
+    if linha is None:
+        return definicao.default
+    try:
+        return _converter(definicao, linha.value)
+    except (TypeError, ValueError):
+        # valor corrompido no banco nao pode derrubar o ciclo do runner
+        return definicao.default
+
+
+def set(session: Session, key: str, valor: Any) -> Any:
+    """`valor` chega como o usuario digitou (pct em 0-100). Retorna o valor
+    ja convertido, pra quem chama conferir o que ficou gravado."""
+    definicao = POR_CHAVE[key]
+    texto = str(valor).strip().replace(",", ".")
+    convertido = _converter(definicao, texto)  # valida antes de gravar
+    linha = session.query(Setting).filter_by(key=key).one_or_none()
+    if linha is None:
+        session.add(Setting(key=key, value=_serializar(definicao, convertido)))
+    else:
+        linha.value = _serializar(definicao, convertido)
+    session.commit()
+    return convertido
+
+
+def todos(session: Session) -> dict[str, Any]:
+    """Todos os valores efetivos, ja convertidos - usado pelo runner e pelo
+    versionamento de configuracao."""
+    return {d.key: get(session, d.key) for d in DEFINICOES}
+
+
+def para_formulario(session: Session) -> list[dict]:
+    """Definicoes + valor atual, do jeito que o dashboard monta o formulario.
+    O valor de pct volta na unidade que o usuario digita (5, nao 0.05)."""
+    saida = []
+    for d in DEFINICOES:
+        valor = get(session, d.key)
+        if d.tipo == "pct":
+            valor = round(valor * 100.0, 6)
+        saida.append(
+            {
+                "key": d.key,
+                "tipo": d.tipo,
+                "rotulo": d.rotulo,
+                "ajuda": d.ajuda,
+                "grupo": d.grupo,
+                "valor": valor,
+                "default": (d.default * 100.0 if d.tipo == "pct" else d.default),
+            }
+        )
+    return saida

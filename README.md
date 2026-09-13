@@ -1,8 +1,9 @@
 # MemeAlpha
 
-Bot de trade de memecoins: trackeio cruzado de baleias, checagem anti-scam, caça de sniping e
-pesquisa periódica via Claude Code — operando sobre banca fictícia enquanto o app está em
-desenvolvimento.
+Bot de trade de memecoins que segue as baleias do topo do [fomo.family](https://fomo.family/):
+quando N delas compram o mesmo token, ele compra; quando uma delas sai, ele sai. Com checagem
+anti-scam antes de cada entrada e pesquisa por IA (consultiva) via Claude Code — tudo sobre banca
+fictícia enquanto o app está em desenvolvimento.
 
 Veja `PRD.md` para o desenho completo, `CLAUDE.md` para convenções e notas técnicas, e
 `MemeAlpha-Vault/` (Obsidian) para a memória do projeto — decisões, regras, armadilhas e perguntas
@@ -10,7 +11,7 @@ em aberto.
 
 Repositório privado.
 
-## Como rodar (Fase 1 — tracker + scam gate + simulação)
+## Como rodar
 
 ### 1. Dependências (uma vez só)
 
@@ -57,16 +58,48 @@ python -m backend.api                 # dashboard visual em http://localhost:842
 
 O dashboard (`backend/api.py` + `backend/static/index.html`) roda em paralelo ao runner - os dois
 só leem/escrevem o mesmo `data/memealpha.db`, nenhum depende do outro pra subir. Ele atualiza
-sozinho a cada poucos segundos e tem um botão de **kill switch** que pausa toda compra nova sem
-precisar matar o processo do runner (saídas por stop/take-profit continuam rodando).
+sozinho a cada poucos segundos. É por ele que você **muda a estratégia**: o painel de configuração
+edita quantas baleias disparam a compra, o tamanho da entrada, o take-profit, o intervalo das
+pesquisas — e vale no ciclo seguinte, sem reiniciar nada. Tem também o **kill switch**, que pausa
+toda compra nova sem matar o runner (as saídas continuam rodando).
 
 O banco (`data/memealpha.db`, SQLite) e os segredos (`~/.memealpha/`) não são versionados — cada
 máquina que rodar o bot monta o próprio estado. Apagar `data/memealpha.db` zera a banca fictícia e
 o histórico; não afeta a sessão logada.
 
-### Limitações conhecidas desta fase
+## A estratégia em uma tela
 
-Ver `MemeAlpha-Vault/decisoes/` (ADR 012 em diante) para a lista completa e atualizada — hoje
-inclui: SQLite em vez de Postgres, Scam Gate só com a Porta A (Bubblemaps — sem checagem de
-contrato/honeypot ainda), e descoberta de carteiras "Emergentes" ainda não resolvida (o leaderboard
-geral não parece contê-las).
+| | |
+|---|---|
+| **Compra** | N baleias distintas do top X do leaderboard compraram o mesmo token dentro da janela (padrão: 2 baleias, top 30, 6h) |
+| **Venda** | quando a primeira das baleias que originaram a posição vender — ou no take-profit (padrão +3000%) |
+| **Sem** | stop-loss e time-stop vêm desligados (existem como campos, zerados) |
+| **Entrada** | % da banca com teto em US$, limitada ainda a 1% da liquidez do pool |
+| **Antes de comprar** | filtro de memecoin, posição já aberta, teto de posições, e o Scam Gate |
+
+Tudo isso são campos no dashboard, não constantes no código — ver
+`MemeAlpha-Vault/decisoes/ADR 025`.
+
+## Pesquisa por IA
+
+Três pesquisas via Claude Code, **todas desligadas por padrão e todas consultivas** (não compram
+nem vendem): portfólio, caça de sniping e whitelist de lançamento. Ligue no dashboard ou dispare
+uma rodada manual no botão — a resposta aparece na própria tela, incluindo o texto cru e o prompt
+enviado.
+
+## Arquivar uma run
+
+```
+python -m scripts.arquivar_run "nome da run"
+```
+
+Congela o banco inteiro em `data/arquivo/<nome>/`: cópia SQLite, um CSV por tabela e a configuração
+vigente. Rode antes de mudar a dinâmica — é o que permite comparar depois. (`data/` não é
+versionado, então a pasta de arquivo também não: não apague.)
+
+### Limitações conhecidas
+
+Ver `MemeAlpha-Vault/decisoes/` para a lista completa e atualizada — hoje inclui: SQLite em vez de
+Postgres, e o timestamp real do swap da baleia, que o site não expõe no texto lido pelo Playwright
+(o bot usa o momento em que leu o perfil, o que atrasa o sinal e pode fazer uma segunda venda
+idêntica passar despercebida).

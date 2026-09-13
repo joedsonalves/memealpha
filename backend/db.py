@@ -17,6 +17,7 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 # com "no such column" na primeira query. Idempotente: roda todo boot.
 _ADDED_COLUMNS = {
     "wallets": {"leaderboard_rank": "INTEGER"},
+    "positions": {"signal_wallet_ids": "JSON"},
 }
 
 
@@ -35,30 +36,23 @@ def init_db() -> None:
     Base.metadata.create_all(engine)
     _migrate_columns()
     with SessionLocal() as session:
-        # A/B por categoria de whale-tracking (PRD.md secao 6); sniping so
-        # tem portfolio A - nao existe "sniping + LLM" separado, o Discovery
-        # ja E a etapa de LLM (PRD.md secao 5).
-        combos = [
-            ("urgente", "A"), ("urgente", "B"),
-            ("emergentes", "A"), ("emergentes", "B"),
-            ("cruzamento", "A"), ("cruzamento", "B"),
-            ("sniping", "A"),
-            ("relampago", "A"),  # segundo sniper - compra e flip quase imediato, ver ADR 020
-        ]
-        for category, portfolio in combos:
-            existing = (
-                session.query(FictitiousWallet)
-                .filter_by(category=category, portfolio=portfolio)
-                .one_or_none()
-            )
-            if existing is None:
-                session.add(
-                    FictitiousWallet(
-                        category=category,
-                        portfolio=portfolio,
-                        cash_usd=config.FICTITIOUS_STARTING_CASH_USD,
-                    )
+        # Uma banca so (ADR 025). As 8 bancas por categoria x portfolio
+        # sairam: dividir 15 trades fechados por 8 nao respondia nada.
+        from . import settings, simulation
+
+        existente = (
+            session.query(FictitiousWallet)
+            .filter_by(category=simulation.CATEGORIA, portfolio=simulation.PORTFOLIO)
+            .one_or_none()
+        )
+        if existente is None:
+            session.add(
+                FictitiousWallet(
+                    category=simulation.CATEGORIA,
+                    portfolio=simulation.PORTFOLIO,
+                    cash_usd=settings.get(session, "banca_inicial_usd"),
                 )
+            )
         session.commit()
 
 

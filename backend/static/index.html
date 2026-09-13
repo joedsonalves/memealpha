@@ -183,11 +183,7 @@
     100% { background: var(--overlay-subtle); }
   }
   .tag { font-size: 10px; padding: 1px 6px; border-radius: 3px; letter-spacing: 1px; text-transform: uppercase; }
-  .tag.urgente { background: rgba(255, 75, 216, 0.15); color: var(--magenta); }
-  .tag.emergentes { background: rgba(75, 243, 255, 0.15); color: var(--cyan); }
-  .tag.cruzamento { background: rgba(255, 194, 60, 0.15); color: var(--amber); }
   .tag.sniping { background: rgba(75, 243, 255, 0.15); color: var(--cyan); font-weight: 700; }
-  .tag.relampago { background: rgba(255, 194, 60, 0.22); color: var(--amber); font-weight: 700; }
   .badge { font-size: 10px; padding: 2px 7px; border-radius: 10px; letter-spacing: 1px; }
   .badge.BLOCKED { background: rgba(255,75,110,0.18); color: var(--red); }
   .badge.SUSPECT { background: rgba(255,194,60,0.18); color: var(--amber); }
@@ -236,13 +232,47 @@
   .honesty-status.desligada { background: rgba(255,75,110,0.18); color: var(--red); }
   .honesty-card .metric-row { font-size: 11px; color: var(--dim); margin-top: 4px; }
 
-  .ab-table td.win { color: var(--green); }
-  .ab-table td.loss { color: var(--red); }
 
   .feed-item { cursor: pointer; flex-direction: column; align-items: stretch; }
   .feed-item .feed-item-top { display: flex; justify-content: space-between; gap: 10px; }
   .feed-detail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--panel-border); font-size: 11.5px; color: var(--dim); }
   .feed-detail b { color: var(--text); }
+
+  /* --- Configuracao editavel --- */
+  .cfg-grupo { margin-bottom: 14px; }
+  .cfg-grupo h3 { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--cyan); margin: 0 0 8px 0; }
+  .cfg-linha { display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center; margin-bottom: 7px; }
+  .cfg-linha label { font-size: 12px; }
+  .cfg-linha .ajuda { display: block; font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+  .cfg-linha input[type="text"] {
+    font-family: inherit; font-size: 13px; text-align: right;
+    padding: 6px 8px; border-radius: 4px;
+    border: 1px solid var(--panel-border); background: var(--overlay-subtle); color: var(--text);
+  }
+  .cfg-linha input[type="text"]:focus { outline: none; border-color: var(--cyan); }
+  .cfg-linha input.sujo { border-color: var(--amber); }
+  .cfg-linha input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--cyan); justify-self: end; }
+  .btn {
+    font-family: inherit; font-size: 11.5px; letter-spacing: 1px; font-weight: 700;
+    padding: 8px 14px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--cyan); background: rgba(75, 243, 255, 0.1); color: var(--cyan);
+  }
+  .btn:hover:not(:disabled) { background: rgba(75, 243, 255, 0.22); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .cfg-status { font-size: 11px; color: var(--green); }
+
+  /* --- Pesquisa por IA --- */
+  .run-item { padding: 8px 10px; border-left: 3px solid var(--panel-border); margin-bottom: 6px;
+              border-radius: 4px; background: var(--overlay-subtle); font-size: 12px; cursor: pointer; }
+  .run-item.ok { border-left-color: var(--cyan); }
+  .run-item.erro { border-left-color: var(--red); }
+  .run-detalhe { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--panel-border); font-size: 11.5px; }
+  .run-detalhe pre { white-space: pre-wrap; word-break: break-word; max-height: 340px; overflow-y: auto;
+                     background: var(--overlay-subtle); padding: 8px; border-radius: 4px; font-size: 11px; color: var(--dim); }
+  .run-achado { border-left: 2px solid var(--panel-border); padding-left: 8px; margin-bottom: 8px; }
+  .run-achado b { color: var(--text); }
+  .spin { color: var(--amber); }
 </style>
 </head>
 <body>
@@ -250,7 +280,7 @@
 <header>
   <div>
     <h1>MEME<span>ALPHA</span></h1>
-    <div class="subtitle">tracking cruzado de baleias &middot; banca fict&iacute;cia &middot; Fase 1</div>
+    <div class="subtitle">baleias do top <span id="sub-topn">30</span> &middot; banca &uacute;nica fict&iacute;cia</div>
   </div>
   <div class="header-actions">
     <button id="theme-btn" onclick="toggleTheme()">☀ LIGHT</button>
@@ -262,113 +292,250 @@
 
 <div class="tiles" id="tiles"></div>
 
-<div class="panel">
-  <h2>Bancas ficticias <span class="mono-dim" style="font-weight:400;">(A = sinal puro, B = sinal + Claude Code)</span></h2>
-  <div id="bancas-table"><div class="empty">carregando...</div></div>
-</div>
-
-<div class="panel">
-  <h2>Validação <span class="mono-dim" style="font-weight:400;">(painel de honestidade estatística — PRD.md secao 10, min. 100 trades por categoria)</span></h2>
-  <div class="honesty-grid" id="honesty-grid"><div class="empty">carregando...</div></div>
-</div>
-
-<div class="panel">
-  <h2>Portfolio A vs B <span class="mono-dim" style="font-weight:400;">(a pesquisa via Claude Code ajudou ou atrapalhou?)</span></h2>
-  <div id="ab-comparison-table"><div class="empty">carregando...</div></div>
-</div>
-
 <div class="grid">
   <div>
     <div class="panel">
       <h2>Feed de trades <span id="trades-count" class="mono-dim"></span></h2>
       <div class="feed" id="trades-feed"><div class="empty">aguardando primeiro ciclo...</div></div>
     </div>
+
+    <div class="panel">
+      <h2>Posi&ccedil;&otilde;es abertas <span class="mono-dim" style="font-weight:400;">(vende quando a baleia do sinal sair)</span></h2>
+      <div class="scroll" id="positions-table"><div class="empty">nenhuma posi&ccedil;&atilde;o aberta</div></div>
+    </div>
+
+    <div class="panel">
+      <h2>Pesquisa por IA <span class="mono-dim" style="font-weight:400;">(consultiva &mdash; n&atilde;o compra nem vende)</span></h2>
+      <div class="btn-row">
+        <button class="btn" id="btn-portfolio" onclick="rodarPesquisa('portfolio')">▶ PORTF&Oacute;LIO</button>
+        <button class="btn" id="btn-snipe" onclick="rodarPesquisa('snipe_discovery')">▶ CA&Ccedil;A DE SNIPING</button>
+        <button class="btn" id="btn-whitelist" onclick="rodarPesquisa('whitelist')">▶ WHITELIST DE LAN&Ccedil;AMENTO</button>
+        <span id="pesquisa-status" class="mono-dim"></span>
+      </div>
+      <div id="research-list" style="margin-top:12px;"><div class="empty">nenhuma rodada ainda</div></div>
+    </div>
+
     <div class="panel">
       <h2>Scam Gate &mdash; checagens recentes</h2>
       <div class="scroll" id="scam-list"><div class="empty">nenhuma checagem ainda</div></div>
     </div>
-    <div class="panel">
-      <h2>Pesquisa via Claude Code <span class="mono-dim" style="font-weight:400;">(2x/dia)</span></h2>
-      <div class="scroll" id="research-list"><div class="empty">nenhuma rodada ainda</div></div>
-    </div>
   </div>
+
   <div>
     <div class="panel">
-      <h2>Posi&ccedil;&otilde;es abertas</h2>
-      <div id="positions-table"><div class="empty">nenhuma posi&ccedil;&atilde;o aberta</div></div>
+      <h2>Configura&ccedil;&atilde;o <span class="mono-dim" style="font-weight:400;">(vale no pr&oacute;ximo ciclo)</span></h2>
+      <div id="cfg-form"><div class="empty">carregando...</div></div>
+      <div class="btn-row">
+        <button class="btn" id="cfg-salvar" onclick="salvarConfig()">SALVAR</button>
+        <button class="btn" onclick="carregarConfig(true)">DESFAZER</button>
+        <span id="cfg-status" class="cfg-status"></span>
+      </div>
     </div>
+
     <div class="panel">
-      <h2>Carteiras classificadas</h2>
-      <div class="scroll" id="wallets-table"><div class="empty">nenhuma ainda</div></div>
+      <h2>Baleias que contam pro sinal</h2>
+      <div class="scroll" id="wallets-table"><div class="empty">aguardando leitura do leaderboard...</div></div>
     </div>
+
     <div class="panel">
-      <h2>Radar de sniping <span class="mono-dim" style="font-weight:400;">(Discovery 2x/dia + Trigger cont&iacute;nuo)</span></h2>
-      <div class="scroll" id="snipe-list"><div class="empty">nenhum alvo descoberto ainda</div></div>
+      <h2>Valida&ccedil;&atilde;o <span class="mono-dim" style="font-weight:400;">(honestidade estat&iacute;stica)</span></h2>
+      <div class="honesty-grid" id="honesty-grid"><div class="empty">carregando...</div></div>
     </div>
+
     <div class="panel">
-      <h2>Targets configurados <span class="mono-dim" style="font-weight:400;">(so leitura por enquanto)</span></h2>
-      <div id="config-table"><div class="empty">carregando...</div></div>
+      <h2>Candidatos de sniping <span class="mono-dim" style="font-weight:400;">(da pesquisa &mdash; nada compra sozinho)</span></h2>
+      <div class="scroll" id="snipe-list"><div class="empty">nenhum candidato ainda</div></div>
     </div>
   </div>
 </div>
 
 <script>
-const THEME_KEY = 'memealpha-theme';
-
-function applyTheme(theme) {
-  if (theme === 'light') {
-    document.documentElement.setAttribute('data-theme', 'light');
-    document.getElementById('theme-btn').textContent = '☾ DARK';
-  } else {
-    document.documentElement.removeAttribute('data-theme');
-    document.getElementById('theme-btn').textContent = '☀ LIGHT';
-  }
-}
-
-function toggleTheme() {
-  const current = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-  const next = current === 'light' ? 'dark' : 'light';
-  localStorage.setItem(THEME_KEY, next);
-  applyTheme(next);
-}
-
-(function initTheme() {
-  let saved = null;
-  try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
-  if (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-    saved = 'light';
-  }
-  applyTheme(saved === 'light' ? 'light' : 'dark');
-})();
-
-const fmtUsd = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US', {maximumFractionDigits: 2});
-const fmtPrice = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US', {maximumFractionDigits: 6});
-const fmtTime = (iso) => new Date(iso + 'Z').toLocaleTimeString('pt-BR');
+const fmtUsd = (v) => v == null ? '--' : (v < 0 ? '-$' : '$') + Math.abs(Number(v)).toLocaleString('pt-BR', {maximumFractionDigits: 2, minimumFractionDigits: 2});
+const fmtPrice = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US', {maximumFractionDigits: 8});
+const fmtPct = (v) => v == null ? '--' : (Number(v) * 100).toFixed(1) + '%';
+const fmtTime = (iso) => new Date(iso + 'Z').toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 let killSwitchState = false;
+let loginWindowOpen = false;
 let seenTradeIds = new Set();
 let firstTradesLoad = true;
+let tradeAberto = null;
+let runAberta = null;
+const runCache = {};   // id -> html do detalhe, pra nao refazer o fetch a cada refresh
+let cfgDefinicoes = [];
+let cfgSujo = false;   // usuario mexeu no formulario: nao sobrescrever enquanto digita
+
+/* ---------------- tema e kill switch ---------------- */
+function toggleTheme() {
+  const atual = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', atual);
+  try { localStorage.setItem('memealpha-theme', atual); } catch (e) {}
+  document.getElementById('theme-btn').textContent = atual === 'light' ? '🌙 DARK' : '☀ LIGHT';
+}
+(function () {
+  let salvo = 'dark';
+  try { salvo = localStorage.getItem('memealpha-theme') || 'dark'; } catch (e) {}
+  document.documentElement.setAttribute('data-theme', salvo);
+  document.getElementById('theme-btn').textContent = salvo === 'light' ? '🌙 DARK' : '☀ LIGHT';
+})();
 
 async function toggleKillSwitch() {
-  const endpoint = killSwitchState ? '/api/kill-switch/off' : '/api/kill-switch/on';
-  await fetch(endpoint, {method: 'POST'});
+  await fetch(killSwitchState ? '/api/kill-switch/off' : '/api/kill-switch/on', {method: 'POST'});
   await refresh();
 }
 
+/* ---------------- configuracao ---------------- */
+async function carregarConfig(forcar) {
+  if (cfgSujo && !forcar) return;
+  cfgDefinicoes = await (await fetch('/api/settings')).json();
+  cfgSujo = false;
+  document.getElementById('cfg-status').textContent = '';
+
+  const grupos = [];
+  for (const d of cfgDefinicoes) {
+    let g = grupos.find(x => x.nome === d.grupo);
+    if (!g) { g = {nome: d.grupo, campos: []}; grupos.push(g); }
+    g.campos.push(d);
+  }
+  document.getElementById('cfg-form').innerHTML = grupos.map(g => `
+    <div class="cfg-grupo">
+      <h3>${esc(g.nome)}</h3>
+      ${g.campos.map(c => `
+        <div class="cfg-linha">
+          <label for="cfg-${c.key}">${esc(c.rotulo)}<span class="ajuda">${esc(c.ajuda)}</span></label>
+          ${c.tipo === 'bool'
+            ? `<input type="checkbox" id="cfg-${c.key}" ${c.valor ? 'checked' : ''} onchange="marcarSujo(this)">`
+            : `<input type="text" id="cfg-${c.key}" value="${esc(c.valor)}" oninput="marcarSujo(this)">`}
+        </div>`).join('')}
+    </div>`).join('');
+}
+
+function marcarSujo(el) {
+  cfgSujo = true;
+  el.classList.add('sujo');
+  document.getElementById('cfg-status').textContent = 'não salvo';
+  document.getElementById('cfg-status').style.color = 'var(--amber)';
+}
+
+async function salvarConfig() {
+  const corpo = {};
+  for (const d of cfgDefinicoes) {
+    const el = document.getElementById('cfg-' + d.key);
+    if (!el) continue;
+    corpo[d.key] = d.tipo === 'bool' ? (el.checked ? 'true' : 'false') : el.value;
+  }
+  const btn = document.getElementById('cfg-salvar');
+  btn.disabled = true;
+  const r = await (await fetch('/api/settings', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo),
+  })).json();
+  btn.disabled = false;
+
+  const status = document.getElementById('cfg-status');
+  const erros = Object.entries(r.erros || {});
+  if (erros.length) {
+    status.textContent = erros.map(([k, v]) => `${k}: ${v}`).join(' · ');
+    status.style.color = 'var(--red)';
+    return;
+  }
+  cfgSujo = false;
+  await carregarConfig(true);
+  status.textContent = '✓ salvo — vale no próximo ciclo';
+  status.style.color = 'var(--green)';
+}
+
+/* ---------------- pesquisa por IA ---------------- */
+async function rodarPesquisa(tipo) {
+  const status = document.getElementById('pesquisa-status');
+  status.textContent = 'iniciando...';
+  const r = await (await fetch('/api/research/run?run_type=' + tipo, {method: 'POST'})).json();
+  status.textContent = r.detalhe || '';
+  status.className = r.iniciada ? 'spin' : 'mono-dim';
+  await refresh();
+}
+
+async function abrirRun(id) {
+  runAberta = runAberta === id ? null : id;
+  await refresh();
+}
+
+function renderRuns(runs, statusPesquisa) {
+  const status = document.getElementById('pesquisa-status');
+  if (statusPesquisa && statusPesquisa.em_curso) {
+    status.textContent = `rodando '${statusPesquisa.em_curso}'... (alguns minutos)`;
+    status.className = 'spin';
+  } else if (statusPesquisa && !statusPesquisa.cli_disponivel) {
+    status.textContent = 'CLI do Claude Code não encontrado no PATH';
+    status.className = 'mono-dim';
+  }
+  const rodando = !!(statusPesquisa && statusPesquisa.em_curso);
+  for (const id of ['btn-portfolio', 'btn-snipe', 'btn-whitelist']) {
+    document.getElementById(id).disabled = rodando;
+  }
+
+  if (!runs.length) {
+    document.getElementById('research-list').innerHTML = '<div class="empty">nenhuma rodada ainda — use os botões acima</div>';
+    return;
+  }
+  document.getElementById('research-list').innerHTML = runs.map(r => `
+    <div class="run-item ${r.status}" onclick="abrirRun(${r.id})">
+      <div><b>${esc(r.run_type)}</b> · ${fmtTime(r.ts)} · ${r.status === 'ok' ? (r.n_items ?? 0) + ' itens' : 'ERRO'}
+        <span class="mono-dim">${r.duration_seconds ? Math.round(r.duration_seconds) + 's' : ''} ${r.cost_usd ? '· ' + fmtUsd(r.cost_usd) : ''}</span></div>
+      ${r.error_detail ? `<div class="mono-dim">${esc(r.error_detail)}</div>` : ''}
+      ${runAberta === r.id ? `<div class="run-detalhe" id="run-detalhe-${r.id}">${runCache[r.id] || 'carregando resposta...'}</div>` : ''}
+    </div>`).join('');
+
+  if (runAberta && !runCache[runAberta]) carregarDetalheRun(runAberta);
+}
+
+async function carregarDetalheRun(id) {
+  const alvo = document.getElementById('run-detalhe-' + id);
+  if (!alvo) return;
+  const r = await (await fetch('/api/research_runs/' + id)).json();
+  const itens = Array.isArray(r.structured_output) ? r.structured_output : [];
+  const corpoItens = itens.map(it => {
+    if (it && it.pergunta) {
+      return `<div class="run-achado"><b>${esc(it.pergunta)}</b><br>${esc(it.achado)}
+        <div class="mono-dim">viabilidade: ${esc(it.viabilidade_automacao)} ${it.o_que_falta ? '· falta: ' + esc(it.o_que_falta) : ''}</div>
+        <div class="mono-dim">${(it.fontes || []).map(f => esc(f)).join(' · ')}</div></div>`;
+    }
+    if (it && it.token_name) {
+      return `<div class="run-achado"><b>${esc(it.token_name)}</b> · ${esc(it.platform || '')} ·
+        confiança ${it.confidence ?? '--'}<br>${esc(it.expected_launch_description || '')}
+        <div class="mono-dim">${esc(it.requirements || '')}</div></div>`;
+    }
+    if (it && it.contract_address) {
+      return `<div class="run-achado"><b>${esc(it.action || '')}</b> ${esc(it.contract_address)} ·
+        confiança ${it.confidence ?? '--'}<br>${esc(it.justificativa || '')}</div>`;
+    }
+    return `<div class="run-achado">${esc(JSON.stringify(it))}</div>`;
+  }).join('');
+
+  runCache[id] = `
+    ${corpoItens || '<div class="empty">sem itens estruturados</div>'}
+    <details style="margin-top:8px;"><summary class="mono-dim">resposta crua</summary>
+      <pre>${esc(r.raw_response || r.error_detail || '(vazio)')}</pre></details>
+    <details><summary class="mono-dim">prompt enviado</summary><pre>${esc(r.prompt_sent || '')}</pre></details>`;
+  alvo.innerHTML = runCache[id];
+}
+
+/* ---------------- paineis ---------------- */
 function renderTiles(state) {
+  document.getElementById('sub-topn').textContent = state.top_n_baleias;
+  const equity = state.caixa_usd + state.custo_posicoes_abertas_usd;
   const tiles = [
-    {label: 'Posições abertas', value: state.open_positions, cls: ''},
-    {label: 'Trades totais', value: state.total_trades, cls: ''},
-    {label: 'Carteiras (U/E)', value: `${state.urgente_count}/${state.emergentes_count}`, cls: ''},
-    {label: 'Pesquisas Claude Code', value: `${state.research_runs_total} (${fmtUsd(state.claude_cost_total_usd)})`, cls: ''},
-    {label: 'Snipe targets', value: `${state.snipe_targets_fired}/${state.snipe_targets_total} disparados`, cls: ''},
-    {label: 'Scam: Blocked', value: state.scam_blocked, cls: 'blocked'},
-    {label: 'Scam: Suspect', value: state.scam_suspect, cls: 'suspect'},
-    {label: 'Scam: Clean', value: state.scam_clean, cls: 'clean'},
+    {label: 'Caixa livre', value: fmtUsd(state.caixa_usd), cls: 'cash'},
+    {label: 'Em posição', value: fmtUsd(state.custo_posicoes_abertas_usd), cls: ''},
+    {label: 'PnL realizado', value: fmtUsd(state.pnl_realizado_usd), cls: state.pnl_realizado_usd >= 0 ? 'clean' : 'blocked'},
+    {label: 'Posições abertas', value: `${state.posicoes_abertas}${state.max_posicoes_abertas ? ' / ' + state.max_posicoes_abertas : ''}`, cls: ''},
+    {label: 'Trades fechados', value: state.trades_fechados, cls: ''},
+    {label: `Baleias no top ${state.top_n_baleias}`, value: state.baleias_no_top, cls: ''},
+    {label: 'Ações de baleia', value: state.wallet_actions_total, cls: ''},
+    {label: 'Scam: blocked', value: state.scam_blocked, cls: 'blocked'},
   ];
   document.getElementById('tiles').innerHTML = tiles.map(t =>
-    `<div class="tile ${t.cls}"><div class="label">${t.label}</div><div class="value">${t.value}</div></div>`
-  ).join('');
+    `<div class="tile ${t.cls}"><div class="label">${t.label}</div><div class="value">${t.value}</div></div>`).join('');
 
   killSwitchState = state.kill_switch;
   const btn = document.getElementById('kill-btn');
@@ -376,123 +543,34 @@ function renderTiles(state) {
   btn.classList.toggle('killed', killSwitchState);
 }
 
-function renderBancas(bancas) {
-  const cats = ['urgente', 'emergentes', 'cruzamento', 'sniping', 'relampago'];
-  const rows = cats.map(cat => {
-    const a = bancas[`${cat}:A`];
-    const b = bancas[`${cat}:B`];
-    return `<tr>
-      <td><span class="tag ${cat}">${cat}</span></td>
-      <td>${a != null ? fmtUsd(a) : '--'}</td>
-      <td>${b != null ? fmtUsd(b) : '<span class="mono-dim">n/a</span>'}</td>
-    </tr>`;
-  }).join('');
-  document.getElementById('bancas-table').innerHTML =
-    `<table><tr><th>Categoria</th><th>Portfolio A</th><th>Portfolio B</th></tr>${rows}</table>`;
-}
-
-function renderResearchRuns(runs) {
-  if (!runs.length) {
-    document.getElementById('research-list').innerHTML = '<div class="empty">nenhuma rodada ainda</div>';
-    return;
-  }
-  document.getElementById('research-list').innerHTML = runs.map(r => `
-    <div class="feed-item">
-      <div>
-        <span class="badge ${r.status === 'ok' ? 'CLEAN' : 'BLOCKED'}">${r.status.toUpperCase()}</span>
-        ${r.run_type} ${r.n_items != null ? `(${r.n_items} itens)` : ''}
-        ${r.error_detail ? `<span class="mono-dim">${r.error_detail.slice(0,60)}</span>` : ''}
-      </div>
-      <div class="mono-dim">${fmtTime(r.ts)} ${r.duration_seconds ? `· ${r.duration_seconds.toFixed(0)}s` : ''} ${r.cost_usd ? `· ${fmtUsd(r.cost_usd)}` : ''}</div>
-    </div>
-  `).join('');
-}
-
-function renderSnipeTargets(targets) {
-  if (!targets.length) {
-    document.getElementById('snipe-list').innerHTML = '<div class="empty">nenhum alvo descoberto ainda</div>';
-    return;
-  }
-  const outcomeBadge = (o) => o === 'fired' ? 'CLEAN' : (o === 'expired' ? 'BLOCKED' : 'SUSPECT');
-  document.getElementById('snipe-list').innerHTML = targets.map(t => `
-    <div class="feed-item">
-      <div>
-        <span class="badge ${outcomeBadge(t.outcome)}">${t.outcome || 'pendente'}</span>
-        <span class="tag ${t.strategy}">${t.strategy}</span>
-        ${t.token_name} <span class="mono-dim">${t.platform || ''}</span>
-      </div>
-      <div class="mono-dim">conf=${t.confidence != null ? t.confidence.toFixed(2) : '--'}</div>
-    </div>
-  `).join('');
-}
+function abrirTrade(id) { tradeAberto = tradeAberto === id ? null : id; renderTrades(window._trades || []); }
 
 function renderTrades(trades) {
-  document.getElementById('trades-count').textContent = `(${trades.length} recentes)`;
+  window._trades = trades;
+  document.getElementById('trades-count').textContent = trades.length ? `${trades.length} recentes` : '';
   if (!trades.length) {
     document.getElementById('trades-feed').innerHTML = '<div class="empty">aguardando primeiro ciclo...</div>';
     return;
   }
   document.getElementById('trades-feed').innerHTML = trades.map(t => {
-    const isNew = !firstTradesLoad && !seenTradeIds.has(t.id);
-    seenTradeIds.add(t.id);
-    const sym = t.token.symbol || t.token.contract_address.slice(0, 8) + '...';
-    const pnl = t.pnl_usd != null ? (t.pnl_usd >= 0 ? '+' : '') + fmtUsd(t.pnl_usd) : '';
+    const novo = !firstTradesLoad && !seenTradeIds.has(t.id);
     const b = t.baseline;
-    const detailLines = [`<b>Motivo:</b> ${t.reason || '--'}`];
-    if (t.config_version) detailLines.push(`<b>Config:</b> ${t.config_version}`);
-    if (b) {
-      const bh = b.buyhold_pnl_pct != null ? b.buyhold_pnl_pct.toFixed(1) + '%' : '--';
-      const rb = b.random_basket_pnl_pct != null ? `${b.random_basket_pnl_pct.toFixed(1)}% (n=${b.random_basket_n})` : '--';
-      detailLines.push(`<b>Baseline:</b> buy-and-hold ${bh} · cesta aleatória ${rb} · janela ${b.window_hours.toFixed(1)}h`);
-    }
-    return `<div class="feed-item ${t.side} ${isNew ? 'new' : ''}" onclick="this.querySelector('.feed-detail').hidden = !this.querySelector('.feed-detail').hidden">
+    return `
+    <div class="feed-item ${t.side} ${novo ? 'new' : ''}" onclick="abrirTrade(${t.id})">
       <div class="feed-item-top">
-        <div>
-          <span class="tag ${t.category}">${t.category}</span>
-          <strong>${t.side === 'buy' ? '▲ COMPRA' : '▼ VENDA'}</strong>
-          ${sym} <span class="mono-dim">${t.token.chain}</span>
-        </div>
-        <div>${fmtUsd(t.size_usd)} @ ${fmtPrice(t.fill_price_usd)} ${pnl ? '<b>' + pnl + '</b>' : ''}
-          <span class="mono-dim">${fmtTime(t.ts_fill)}</span>
-        </div>
+        <div><b>${t.side === 'buy' ? 'COMPRA' : 'VENDA'}</b> ${esc(t.token.symbol || t.token.contract_address.slice(0, 10))}
+          · ${fmtUsd(t.size_usd)} @ ${fmtPrice(t.fill_price_usd)}</div>
+        <div class="mono-dim">${t.pnl_usd != null ? fmtUsd(t.pnl_usd) + ' · ' : ''}${fmtTime(t.ts_fill)}</div>
       </div>
-      <div class="feed-detail" hidden>${detailLines.join('<br>')}</div>
+      ${tradeAberto === t.id ? `<div class="feed-detail">
+        <b>Motivo:</b> ${esc(t.reason || '--')}<br>
+        <b>Slippage modelado:</b> ${fmtPct(t.modeled_slippage_pct)} · <b>Config:</b> ${esc(t.config_version || '--')}
+        ${b ? `<br><b>Baseline:</b> buy-and-hold ${b.buyhold_pnl_pct?.toFixed(1)}% · cesta aleatória ${b.random_basket_pnl_pct?.toFixed(1)}% (n=${b.random_basket_n}, ${b.window_hours?.toFixed(1)}h)` : ''}
+      </div>` : ''}
     </div>`;
   }).join('');
+  trades.forEach(t => seenTradeIds.add(t.id));
   firstTradesLoad = false;
-}
-
-function renderHonesty(rows) {
-  document.getElementById('honesty-grid').innerHTML = rows.map(r => {
-    let statusClass, statusLabel;
-    if (r.disabled) { statusClass = 'desligada'; statusLabel = 'DESLIGADA'; }
-    else if (!r.gate_met) { statusClass = 'insuficiente'; statusLabel = `SEM VALIDADE (mín. 100)`; }
-    else { statusClass = r.beats_baselines && r.sharpe > 0 ? 'validado' : 'insuficiente'; statusLabel = r.beats_baselines && r.sharpe > 0 ? 'VALIDADA' : 'ABAIXO DO GATE'; }
-    const pct = (v) => v == null ? '--' : (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
-    return `<div class="honesty-card">
-      <div class="cat-name">${CAT_LABELS[r.category] || r.category}</div>
-      <div class="n-line">N=${r.n_trades} trades <span class="honesty-status ${statusClass}">${statusLabel}</span></div>
-      <div class="metric-row">Retorno médio: ${pct(r.avg_pnl_pct)} · Win-rate: ${r.win_rate != null ? (r.win_rate * 100).toFixed(0) + '%' : '--'}</div>
-      <div class="metric-row">Sharpe: ${r.sharpe != null ? r.sharpe.toFixed(2) : '--'} · Drawdown máx.: ${r.max_drawdown_pct != null ? r.max_drawdown_pct.toFixed(1) + '%' : '--'}</div>
-      <div class="metric-row">vs. buy-hold: ${pct(r.avg_buyhold_pct)} · vs. cesta aleatória: ${pct(r.avg_random_basket_pct)}</div>
-    </div>`;
-  }).join('');
-}
-
-function renderPortfolioComparison(rows) {
-  const fmtDelta = (a, b) => {
-    if (a == null || b == null) return '--';
-    const d = a - b;
-    return (d >= 0 ? '+' : '') + fmtUsd(d);
-  };
-  const rowsHtml = rows.map(r => `<tr>
-    <td><span class="tag ${r.category}">${r.category}</span></td>
-    <td class="${r.A.net_pnl_usd >= 0 ? 'win' : 'loss'} ab-table">${fmtUsd(r.A.net_pnl_usd)} <span class="mono-dim">(${r.A.n_trades})</span></td>
-    <td class="${r.B.net_pnl_usd >= 0 ? 'win' : 'loss'} ab-table">${fmtUsd(r.B.net_pnl_usd)} <span class="mono-dim">(${r.B.n_trades})</span></td>
-    <td class="mono-dim">${fmtDelta(r.B.net_pnl_usd, r.A.net_pnl_usd)}</td>
-  </tr>`).join('');
-  document.getElementById('ab-comparison-table').innerHTML =
-    `<table class="ab-table"><tr><th>Categoria</th><th>PnL A (n)</th><th>PnL B (n)</th><th>B − A</th></tr>${rowsHtml}</table>`;
 }
 
 function renderPositions(positions) {
@@ -500,29 +578,33 @@ function renderPositions(positions) {
     document.getElementById('positions-table').innerHTML = '<div class="empty">nenhuma posição aberta</div>';
     return;
   }
-  const rows = positions.map(p => `<tr>
-    <td><span class="tag ${p.category}">${p.category}</span></td>
-    <td>${p.token.symbol || p.token.contract_address.slice(0,8)+'...'}</td>
-    <td>${p.quantity.toFixed(2)}</td>
-    <td>${fmtPrice(p.avg_entry_price_usd)}</td>
-  </tr>`).join('');
-  document.getElementById('positions-table').innerHTML =
-    `<table><tr><th>Categoria</th><th>Token</th><th>Qtd</th><th>Entrada</th></tr>${rows}</table>`;
+  document.getElementById('positions-table').innerHTML = `<table>
+    <tr><th>Token</th><th>Custo</th><th>Entrada</th><th>Baleias do sinal</th><th>Desde</th></tr>
+    ${positions.map(p => `<tr>
+      <td>${esc(p.token.symbol || p.token.contract_address.slice(0, 10))}</td>
+      <td>${fmtUsd(p.custo_usd)}</td>
+      <td>${fmtPrice(p.avg_entry_price_usd)}</td>
+      <td>${p.baleias.map(h => p.baleias_que_sairam.includes(h)
+            ? `<span style="color:var(--red)">@${esc(h)} saiu</span>` : '@' + esc(h)).join(', ') || '--'}</td>
+      <td class="mono-dim">${fmtTime(p.opened_at)}</td>
+    </tr>`).join('')}
+  </table>`;
 }
 
 function renderWallets(wallets) {
   if (!wallets.length) {
-    document.getElementById('wallets-table').innerHTML = '<div class="empty">nenhuma ainda</div>';
+    document.getElementById('wallets-table').innerHTML = '<div class="empty">aguardando leitura do leaderboard...</div>';
     return;
   }
-  const rows = wallets.map(w => `<tr>
-    <td><span class="tag ${w.category}">${w.category}</span></td>
-    <td>@${w.handle}</td>
-    <td>${w.followers_count != null ? w.followers_count.toLocaleString() : '--'}</td>
-    <td>${fmtUsd(w.pnl_allzeit_usd)}</td>
-  </tr>`).join('');
-  document.getElementById('wallets-table').innerHTML =
-    `<table><tr><th>Cat</th><th>Carteira</th><th>Seguidores</th><th>PnL all-time</th></tr>${rows}</table>`;
+  document.getElementById('wallets-table').innerHTML = `<table>
+    <tr><th>#</th><th>Carteira</th><th>PnL all-time</th><th>Perfil lido</th></tr>
+    ${wallets.map(w => `<tr>
+      <td>${w.rank}</td>
+      <td>${esc(w.display_name || w.handle)} <span class="mono-dim">@${esc(w.handle)}</span></td>
+      <td>${fmtUsd(w.pnl_allzeit_usd)}</td>
+      <td class="mono-dim">${w.profile_checked_at ? fmtTime(w.profile_checked_at) : 'nunca'}</td>
+    </tr>`).join('')}
+  </table>`;
 }
 
 function renderScamChecks(checks) {
@@ -531,49 +613,52 @@ function renderScamChecks(checks) {
     return;
   }
   document.getElementById('scam-list').innerHTML = checks.map(c => `
-    <div class="feed-item">
-      <div>
-        <span class="badge ${c.verdict}">${c.verdict}</span>
-        ${c.token.symbol || c.token.contract_address.slice(0,8)+'...'}
-        ${c.top10_pct != null ? '<span class="mono-dim">top10: ' + c.top10_pct.toFixed(1) + '%</span>' : ''}
-      </div>
+    <div class="feed-item"><div class="feed-item-top">
+      <div><span class="badge ${c.verdict}">${c.verdict}</span> ${esc(c.token.symbol || c.token.contract_address.slice(0, 10))}
+        <span class="mono-dim">${esc(c.reason || '')}</span></div>
       <div class="mono-dim">${fmtTime(c.ts)}</div>
-    </div>
-  `).join('');
+    </div></div>`).join('');
 }
 
-function renderConfig(cfg) {
-  const pct = (v) => v == null ? '--' : (v >= 0 ? '+' : '') + (v * 100).toFixed(0) + '%';
-  const rows = ['urgente', 'emergentes', 'cruzamento'].map(cat => {
-    const c = cfg[cat] || {};
-    const extra = cat === 'cruzamento'
-      ? `time-stop ${c.time_stop_hours}h &middot; m&iacute;n. ${c.min_wallets} carteiras`
-      : (cat === 'urgente' ? `min. ${c.min_followers.toLocaleString()} seguidores` : `max. ${c.max_followers} seguidores`);
-    return `<tr>
-      <td><span class="tag ${cat}">${cat}</span></td>
-      <td style="color:var(--green)">${pct(c.take_profit_pct)}</td>
-      <td style="color:var(--red)">${pct(c.stop_loss_pct)}</td>
-      <td>${(c.max_position_pct_of_bankroll * 100).toFixed(0)}% da banca</td>
-      <td class="mono-dim">${extra}</td>
-    </tr>`;
+function renderSnipeTargets(targets) {
+  if (!targets.length) {
+    document.getElementById('snipe-list').innerHTML = '<div class="empty">nenhum candidato ainda</div>';
+    return;
+  }
+  document.getElementById('snipe-list').innerHTML = targets.map(t => `
+    <div class="feed-item"><div class="feed-item-top">
+      <div><b>${esc(t.token_name)}</b> <span class="mono-dim">${esc(t.platform || '')}</span><br>
+        <span class="mono-dim">${esc(t.expected_launch_description || t.requirements || '')}</span></div>
+      <div class="mono-dim">conf ${t.confidence ?? '--'}</div>
+    </div></div>`).join('');
+}
+
+function renderHonesty(cats) {
+  if (!cats.length) {
+    document.getElementById('honesty-grid').innerHTML = '<div class="empty">sem trades fechados ainda</div>';
+    return;
+  }
+  document.getElementById('honesty-grid').innerHTML = cats.map(c => {
+    const status = c.gate_disabled ? 'desligada' : (c.gate_met ? 'validado' : 'insuficiente');
+    const rotulo = c.gate_disabled ? 'DESLIGADA PELO GATE' : (c.gate_met ? 'AMOSTRA SUFICIENTE' : 'AMOSTRA INSUFICIENTE');
+    return `<div class="honesty-card">
+      <div class="cat-name">${esc(c.category)}</div>
+      <div class="n-line">${c.n_trades} trades fechados · win-rate ${c.win_rate == null ? '--' : (c.win_rate * 100).toFixed(0) + '%'}</div>
+      <span class="honesty-status ${status}">${rotulo}</span>
+      <div class="metric-row">Sharpe ${c.sharpe == null ? '--' : c.sharpe.toFixed(2)} · drawdown ${c.max_drawdown_pct == null ? '--' : c.max_drawdown_pct.toFixed(1) + '%'}</div>
+      <div class="metric-row">bot ${c.avg_pnl_pct == null ? '--' : c.avg_pnl_pct.toFixed(1) + '%'} ·
+        buy&amp;hold ${c.avg_buyhold_pct == null ? '--' : c.avg_buyhold_pct.toFixed(1) + '%'} ·
+        cesta ${c.avg_random_basket_pct == null ? '--' : c.avg_random_basket_pct.toFixed(1) + '%'}</div>
+    </div>`;
   }).join('');
-  document.getElementById('config-table').innerHTML = `<table>
-    <tr><th>Categoria</th><th>Take-profit</th><th>Stop-loss</th><th>Tamanho máx.</th><th>Critério</th></tr>
-    ${rows}
-  </table>
-  <div class="empty" style="margin-top:8px;">carteira "comprovada": PnL all-time &ge; ${fmtUsd(cfg.min_pnl_comprovado_usd)} e &ge; ${cfg.min_trades_comprovado} trades</div>`;
 }
 
 const ALERT_LABELS = {
   session_dead: 'Sessão caiu',
   empty_data: 'Leaderboard vazio',
   llm_failed: 'Pesquisa Claude Code falhou',
-  category_disabled: 'Categoria desligada pelo gate',
+  category_disabled: 'Estratégia desligada pelo gate',
 };
-
-const CAT_LABELS = { urgente: 'urgente', emergentes: 'emergentes', cruzamento: 'cruzamento', sniping: 'sniping', relampago: 'relâmpago' };
-
-let loginWindowOpen = false;
 
 async function startFomoLogin() {
   const btn = document.getElementById('login-btn');
@@ -592,52 +677,44 @@ function renderAlerts(openAlerts, sessionState) {
   document.getElementById('alerts-banner').innerHTML = openAlerts.map(a => {
     // sessao caida e o unico alerta que o proprio dashboard resolve: o
     // botao abre a janela de login em vez de mandar o usuario pro README.
-    const action = a.kind !== 'session_dead' ? '' : (loginWindowOpen
+    const acao = a.kind !== 'session_dead' ? '' : (loginWindowOpen
       ? `<button id="login-btn" class="alert-action" disabled>JANELA DE LOGIN ABERTA</button>`
       : `<button id="login-btn" class="alert-action" onclick="startFomoLogin()">FAZER LOGIN</button>`);
     return `
     <div class="alert-item">
-      <div><span class="kind">⚠ ${ALERT_LABELS[a.kind] || a.kind}</span>${a.message}</div>
-      <div class="alert-right">${action}<span class="mono-dim">${fmtTime(a.created_at)}</span></div>
+      <div><span class="kind">⚠ ${ALERT_LABELS[a.kind] || a.kind}</span>${esc(a.message)}</div>
+      <div class="alert-right">${acao}<span class="mono-dim">${fmtTime(a.created_at)}</span></div>
     </div>`;
   }).join('');
 }
 
+/* ---------------- loop ---------------- */
 async function refresh() {
   try {
-    const [state, trades, positions, wallets, scamChecks, cfg, researchRuns, snipeTargets, openAlerts, honesty, abComparison, sessionState] = await Promise.all([
-      fetch('/api/state').then(r => r.json()),
-      fetch('/api/trades?limit=40').then(r => r.json()),
-      fetch('/api/positions').then(r => r.json()),
-      fetch('/api/wallets?limit=100').then(r => r.json()),
-      fetch('/api/scam_checks?limit=30').then(r => r.json()),
-      fetch('/api/config').then(r => r.json()),
-      fetch('/api/research_runs?limit=20').then(r => r.json()),
-      fetch('/api/snipe_targets?limit=50').then(r => r.json()),
-      fetch('/api/alerts').then(r => r.json()),
-      fetch('/api/validation').then(r => r.json()),
-      fetch('/api/portfolio_comparison').then(r => r.json()),
-      fetch('/api/session').then(r => r.json()),
-    ]);
+    const j = (u) => fetch(u).then(r => r.json());
+    const [state, trades, positions, wallets, scamChecks, runs, snipeTargets, openAlerts, honesty, sessionState, statusPesquisa] =
+      await Promise.all([
+        j('/api/state'), j('/api/trades?limit=40'), j('/api/positions'), j('/api/wallets?limit=40'),
+        j('/api/scam_checks?limit=20'), j('/api/research_runs?limit=15'), j('/api/snipe_targets?limit=30'),
+        j('/api/alerts'), j('/api/validation'), j('/api/session'), j('/api/research/status'),
+      ]);
     renderTiles(state);
-    renderBancas(state.bancas);
     renderTrades(trades);
     renderPositions(positions);
     renderWallets(wallets);
     renderScamChecks(scamChecks);
-    renderConfig(cfg);
-    renderResearchRuns(researchRuns);
+    renderRuns(runs, statusPesquisa);
     renderSnipeTargets(snipeTargets);
     renderAlerts(openAlerts, sessionState);
     renderHonesty(honesty);
-    renderPortfolioComparison(abComparison);
   } catch (e) {
-    console.error('refresh failed', e);
+    console.error('refresh falhou', e);
   }
 }
 
+carregarConfig(true);
 refresh();
-setInterval(refresh, 4000);
+setInterval(refresh, 5000);
 </script>
 </body>
 </html>
