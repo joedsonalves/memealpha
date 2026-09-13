@@ -33,8 +33,15 @@ def main() -> None:
             f"ou +{settings.get(session, 'take_profit_pct') * 100:g}%"
         )
         print(
-            f"  stake:  {settings.get(session, 'stake_pct_banca') * 100:g}% da banca, "
+            f"  stake:  {settings.get(session, 'stake_pct_banca') * 100:g}% do caixa utilizavel, "
             f"teto ${settings.get(session, 'stake_teto_usd'):,.0f}"
+        )
+        reserva = settings.get(session, "banca_inicial_usd") * settings.get(session, "reserva_caixa_pct")
+        destrava = "sinal convicto destrava" if settings.get(session, "reserva_liberada_na_conviccao") else "piso duro"
+        print(f"  reserva: ${reserva:,.2f} intocavel ({destrava}) - caixa utilizavel hoje: ${simulation.caixa_utilizavel(session, banca.cash_usd):,.2f}")
+        print(
+            f"  convicto: {settings.get(session, 'conviccao_min_baleias')}+ baleias entram com "
+            f"{settings.get(session, 'stake_multiplicador_conviccao'):g}x"
         )
 
         print("\n=== Posicoes abertas ===")

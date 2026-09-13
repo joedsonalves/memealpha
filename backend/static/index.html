@@ -441,8 +441,15 @@ async function salvarConfig() {
   }
   cfgSujo = false;
   await carregarConfig(true);
-  status.textContent = '✓ salvo — vale no próximo ciclo';
-  status.style.color = 'var(--green)';
+  const avisos = r.avisos || [];
+  if (avisos.length) {
+    // gravou, mas a combinação provavelmente não é o que a pessoa quis
+    status.textContent = '✓ salvo — atenção: ' + avisos.join(' · ');
+    status.style.color = 'var(--amber)';
+  } else {
+    status.textContent = '✓ salvo — vale no próximo ciclo';
+    status.style.color = 'var(--green)';
+  }
 }
 
 /* ---------------- pesquisa por IA ---------------- */
