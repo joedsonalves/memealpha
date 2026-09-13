@@ -74,11 +74,20 @@ o histórico; não afeta a sessão logada.
 | **Compra** | N baleias distintas do top X do leaderboard compraram o mesmo token dentro da janela (padrão: 2 baleias, top 30, 6h) |
 | **Venda** | quando a primeira das baleias que originaram a posição vender — ou no take-profit (padrão +3000%) |
 | **Sem** | stop-loss e time-stop vêm desligados (existem como campos, zerados) |
-| **Entrada** | % da banca com teto em US$, limitada ainda a 1% da liquidez do pool |
+| **Entrada** | % do caixa utilizável com teto em US$, limitada ainda a 1% da liquidez do pool |
+| **Reserva** | uma fatia da banca que os sinais normais não gastam — só um sinal convicto a destrava |
+| **Convicção** | a partir de N baleias no mesmo sinal, a entrada é multiplicada (padrão: 3 baleias, 2x) |
 | **Antes de comprar** | filtro de memecoin, posição já aberta, teto de posições, e o Scam Gate |
 
 Tudo isso são campos no dashboard, não constantes no código — ver
-`MemeAlpha-Vault/decisoes/ADR 025`.
+`MemeAlpha-Vault/decisoes/ADR 025` e `ADR 026`.
+
+### Kill switch
+
+Botão no **canto superior direito** do dashboard, ao lado do seletor de tema. Verde (`● OPERANDO`)
+significa operando; clicar liga o kill switch e ele fica vermelho e piscando. Com ele ligado o bot
+**continua coletando e mostrando sinais, mas não compra** — as saídas continuam funcionando. Dá pra
+ligar sem o dashboard também: crie o arquivo `data/kill_switch.flag` (qualquer conteúdo).
 
 ## Pesquisa por IA
 

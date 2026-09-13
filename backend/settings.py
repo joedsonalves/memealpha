@@ -51,6 +51,18 @@ DEFINICOES: list[Definicao] = [
               "Teto por entrada, em dólar. 0 remove o teto.", "Stake"),
     Definicao("stake_minimo_usd", "float", 10.0, "Stake: mínimo em US$",
               "Abaixo disto não vale a pena entrar - o sinal é registrado mas não compra.", "Stake"),
+    Definicao("reserva_caixa_pct", "pct", 0.20, "Reserva de caixa (%)",
+              "Percentual da banca inicial que os sinais normais não podem gastar. Garante bala "
+              "para quando um sinal forte aparecer com o caixa já comprometido. 0 desliga.", "Stake"),
+    Definicao("reserva_liberada_na_conviccao", "bool", True, "Sinal convicto usa a reserva",
+              "Ligado: só um sinal convicto encosta na reserva - que é o motivo dela existir. "
+              "Desligado: a reserva vira piso duro e nada a atravessa.", "Stake"),
+    Definicao("conviccao_min_baleias", "int", 3, "Convicção: baleias para ampliar",
+              "A partir deste número de baleias no mesmo sinal, a entrada usa o multiplicador "
+              "abaixo. Sempre acima de 'Baleias para comprar', senão todo sinal vira convicto.", "Stake"),
+    Definicao("stake_multiplicador_conviccao", "float", 2.0, "Convicção: multiplicador",
+              "Quanto a entrada cresce num sinal convicto (2 = dobra). Multiplica a % e o teto; "
+              "o limite de liquidez do pool não é multiplicado. 1 desliga.", "Stake"),
 
     # --- Saida ---
     Definicao("vender_apos_n_vendas", "int", 1, "Vender após N baleias venderem",

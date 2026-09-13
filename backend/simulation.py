@@ -41,19 +41,54 @@ def compute_slippage_pct(size_usd: float, liquidity_usd: float | None) -> float:
     return min(size_usd / (2 * liquidity_usd), 0.5)  # nunca modela >50% de impacto
 
 
-def compute_position_size_usd(session: Session, bankroll_usd: float, liquidity_usd: float | None) -> float:
-    """Menor entre: % da banca, teto em dolar, e 1% da liquidez do pool.
+def caixa_utilizavel(session: Session, cash_usd: float) -> float:
+    """Caixa menos a reserva. A reserva e uma fatia da banca INICIAL, nao do
+    caixa atual: reservar percentual do que sobra nunca chega a zero (a cada
+    compra o piso desce junto) e vira uma trava que nao trava nada. Com piso
+    fixo da pra dizer a frase que interessa - "os ultimos $2.000 nao entram
+    em trade nenhum".
+    """
+    reserva = settings.get(session, "banca_inicial_usd") * settings.get(session, "reserva_caixa_pct")
+    return max(0.0, cash_usd - reserva)
+
+
+def compute_position_size_usd(
+    session: Session,
+    cash_usd: float,
+    liquidity_usd: float | None,
+    n_baleias: int = 0,
+) -> float:
+    """Menor entre: % do caixa utilizavel, teto em dolar, 1% da liquidez do
+    pool, e o proprio caixa utilizavel.
 
     O teto existe porque com poucos sinais por dia a % sozinha faz um unico
     trade carregar a banca inteira; o limite de liquidez existe porque uma
     ordem grande demais para o pool nao seria executavel no mundo real - o
     slippage modelado ficaria fantasioso.
+
+    Sinal convicto (muitas baleias concordando) multiplica a % E o teto - de
+    nada adianta dobrar a fatia se o teto corta a metade extra de volta. O
+    limite de liquidez NAO e multiplicado: convicção é opinião, liquidez de
+    pool é fato.
     """
-    limites = [bankroll_usd * settings.get(session, "stake_pct_banca")]
+    convicto = n_baleias >= settings.get(session, "conviccao_min_baleias")
+    multiplicador = max(1.0, settings.get(session, "stake_multiplicador_conviccao")) if convicto else 1.0
+
+    # A reserva existe pra sobrar bala quando um sinal forte aparecer - se
+    # ela NUNCA pudesse ser usada, seria so caixa morto, e o sinal forte
+    # chegaria com a mesma banca vazia. Por isso o sinal convicto e quem
+    # destrava a reserva. Desligavel: com 'reserva_liberada_na_conviccao'
+    # em nao, ela vira um piso duro que nada atravessa.
+    if convicto and settings.get(session, "reserva_liberada_na_conviccao"):
+        disponivel = max(0.0, cash_usd)
+    else:
+        disponivel = caixa_utilizavel(session, cash_usd)
+
+    limites = [disponivel * settings.get(session, "stake_pct_banca") * multiplicador, disponivel]
 
     teto = settings.get(session, "stake_teto_usd")
     if teto > 0:
-        limites.append(teto)
+        limites.append(teto * multiplicador)
 
     if liquidity_usd:
         limites.append(liquidity_usd * config.MAX_POSITION_PCT_OF_POOL_LIQUIDITY)
@@ -90,11 +125,12 @@ def execute_simulated_buy(
     config_version_id: int | None = None,
 ) -> Trade | None:
     wallet = get_fictitious_wallet(session)
-    size_usd = compute_position_size_usd(session, wallet.cash_usd, liquidity_usd)
-    if size_usd > wallet.cash_usd:
-        size_usd = wallet.cash_usd
+    size_usd = compute_position_size_usd(
+        session, wallet.cash_usd, liquidity_usd, n_baleias=len(signal_wallet_ids or [])
+    )
     if size_usd < settings.get(session, "stake_minimo_usd"):
-        return None  # banca insuficiente ou liquidez baixa demais pra operar
+        # caixa no piso da reserva, liquidez baixa demais, ou os dois
+        return None
 
     slippage_pct = compute_slippage_pct(size_usd, liquidity_usd)
     fill_price = price_usd * (1 + slippage_pct) * (1 + config.SIMULATED_FEE_PCT)

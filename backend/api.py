@@ -341,6 +341,26 @@ def get_snipe_targets(limit: int = 50):
         session.close()
 
 
+def _avisos_de_config(session) -> list[str]:
+    """Combinacoes que o codigo aceita mas que provavelmente nao sao o que a
+    pessoa quis. Aviso, nunca bloqueio - pode ser intencional, e travar a
+    configuracao do usuario na marra e pior do que deixar ele ver o efeito.
+    """
+    avisos = []
+    minimo = settings.get(session, "min_baleias")
+    convicto = settings.get(session, "conviccao_min_baleias")
+    if convicto <= minimo:
+        avisos.append(
+            f"'baleias para ampliar' ({convicto}) não é maior que 'baleias para comprar' "
+            f"({minimo}) — assim TODO sinal entra com o multiplicador."
+        )
+    if settings.get(session, "reserva_caixa_pct") >= 1.0:
+        avisos.append("reserva de 100% ou mais da banca — nenhum sinal normal vai conseguir comprar.")
+    if settings.get(session, "take_profit_pct") == 0 and settings.get(session, "vender_apos_n_vendas") == 0:
+        avisos.append("sem take-profit e sem venda por baleia: nada fecha posição além do stop/time-stop.")
+    return avisos
+
+
 @app.get("/api/settings")
 def get_settings():
     """Definicoes + valores atuais. O dashboard monta o formulario a partir
@@ -367,7 +387,7 @@ def post_settings(valores: dict[str, str] = Body(...)):
                 gravados[key] = settings.set(session, key, valor)
             except (TypeError, ValueError):
                 erros[key] = f"valor invalido: {valor!r}"
-        return {"gravados": gravados, "erros": erros}
+        return {"gravados": gravados, "erros": erros, "avisos": _avisos_de_config(session)}
     finally:
         session.close()
 
