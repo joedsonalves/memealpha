@@ -103,6 +103,7 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
             session.add(wallet)
         wallet.display_name = row["display_name"]
         wallet.pnl_allzeit_usd = row["pnl_usd"]
+        wallet.leaderboard_rank = row["rank"]
         if wallet.trades_count is None:
             wallet.trades_count = row["trades_count_approx"]
 

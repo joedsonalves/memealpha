@@ -12,8 +12,28 @@ engine = create_engine(config.DATABASE_URL, echo=False)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
+# Colunas adicionadas depois que o banco de alguem ja existia. create_all()
+# so cria TABELA nova, nunca coluna nova - sem isto um banco antigo quebra
+# com "no such column" na primeira query. Idempotente: roda todo boot.
+_ADDED_COLUMNS = {
+    "wallets": {"leaderboard_rank": "INTEGER"},
+}
+
+
+def _migrate_columns() -> None:
+    with engine.begin() as conn:
+        for table, columns in _ADDED_COLUMNS.items():
+            existing = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if not existing:
+                continue  # tabela ainda nao existe - create_all cuida dela
+            for name, ddl_type in columns.items():
+                if name not in existing:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {ddl_type}")
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
+    _migrate_columns()
     with SessionLocal() as session:
         # A/B por categoria de whale-tracking (PRD.md secao 6); sniping so
         # tem portfolio A - nao existe "sniping + LLM" separado, o Discovery

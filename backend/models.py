@@ -58,6 +58,10 @@ class Wallet(Base):
     followers_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     pnl_allzeit_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     trades_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # posicao no leaderboard na ultima leitura (1 = topo). Vem do proprio DOM
+    # quando o site mostra o numero; o podio nao mostra, e ai cai pra ordem
+    # de leitura - ver fomo_client.parse_leaderboard_row.
+    leaderboard_rank: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # "urgente" | "emergentes" | None (nao classificada / nao qualifica ainda)
     category: Mapped[str | None] = mapped_column(String(32), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
