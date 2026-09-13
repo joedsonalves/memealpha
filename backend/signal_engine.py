@@ -1,152 +1,120 @@
-"""Classificacao de carteiras e Signal Score (PRD.md secao 2).
+"""Motor de sinal. Uma estrategia so: seguir as baleias do topo do
+leaderboard.
 
-Simplificacao v1 documentada: o peso de independencia (indep_i) do Signal
-Score da categoria Cruzamento esta fixo em 1.0 para toda carteira - a
-clusterizacao por cla/correlacao (PRD.md secao 2.3) ainda nao foi
-implementada. Isso significa que 'independence_sum >= 3.0' hoje equivale a
-'pelo menos 3 carteiras', redundante com o minimo de 4 carteiras - fica
-para refinar depois que houver dado de cla por carteira.
+**Compra:** N baleias distintas do top X compraram o mesmo token dentro da
+janela. Sem score ponderado, sem decay, sem classificacao por seguidores -
+isso tudo saiu na virada para banca unica (ver ADR 025). Contar carteira
+distinta e a regra inteira.
+
+**Venda:** quando as baleias que originaram a posicao comecam a sair. Quem
+disparou a entrada fica gravado em `Position.signal_wallet_ids`, e a saida
+olha SO para essas carteiras - nao para qualquer carteira do site.
+
+Limitacao conhecida da venda: `WalletAction` deduplica por
+(carteira, simbolo, acao, valor) porque o site nao expoe o horario do swap
+no texto que o Playwright le. Se a baleia vender DUAS vezes o mesmo valor
+exato no mesmo token, a segunda linha nao entra - e uma venda pode passar
+despercebida. Sub-contar venda e o lado errado do trade-off aqui, e esta
+anotado de proposito, nao esquecido.
 """
 
-import math
-from datetime import datetime, timedelta
-
-from .models import Wallet, WalletAction, utcnow
+from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
-from . import config
-from .models import Wallet, WalletAction
+from . import settings
+from .models import Position, Wallet, WalletAction, utcnow
 
 
-def classify_wallet(wallet_data: dict) -> str | None:
-    """wallet_data: {followers_count, pnl_usd (do leaderboard), trades_count}.
-    Ver MemeAlpha-Vault/decisoes/ADR 008 e ADR 009 - criterio principal e
-    lucro comprovado, nao seguidores; seguidores so decide qual das duas
-    categorias (Urgente vs Emergentes) se aplica."""
-    followers = wallet_data.get("followers_count")
-    pnl = wallet_data.get("pnl_usd")
-    trades = wallet_data.get("trades_count")
+def candidatos_de_compra(session: Session) -> list[dict]:
+    """Tokens que atingiram o minimo de baleias do top N na janela.
 
-    if pnl is None or pnl < config.CATEGORIA_MIN_PNL_USD:
-        return None
-    if trades is not None and trades < config.CATEGORIA_MIN_TRADES:
-        return None
-    if followers is None:
-        return None
+    Retorna [{token_id, wallet_ids, action_ids, handles, motivo}], ordenado
+    por quantas baleias concordaram (mais baleias primeiro) - com teto de
+    posicoes abertas, a ordem decide quem entra.
 
-    if followers >= config.URGENTE_MIN_FOLLOWERS:
-        return "urgente"
-    if followers <= config.EMERGENTE_MAX_FOLLOWERS:
-        return "emergentes"
-    return None  # zona cinzenta entre os dois limiares - nao classifica ainda
+    So conta acao ainda NAO processada. Sem isso a mesma compra da baleia
+    dispararia o sinal de novo no ciclo seguinte - inclusive logo depois de
+    uma venda, porque a compra dela continua dentro da janela. Seria um
+    ciclo de comprar e vender o mesmo token para sempre.
+    """
+    top_n = settings.get(session, "top_n_baleias")
+    minimo = settings.get(session, "min_baleias")
+    janela_horas = settings.get(session, "janela_sinal_horas")
+    desde = utcnow() - timedelta(hours=janela_horas)
 
-
-def decay_weight(ts_observed: datetime, now: datetime | None = None) -> float:
-    now = now or utcnow()
-    dt_minutes = max(0.0, (now - ts_observed).total_seconds() / 60.0)
-    tau = config.CRUZAMENTO_DECAY_TAU_MINUTES
-    return math.exp(-dt_minutes / tau)
-
-
-def compute_cruzamento_candidates(session: Session, window_minutes: int = 120) -> list[dict]:
-    """Agrupa WalletAction resolvidas (com token_id) por token, dentro da
-    janela, e calcula o Signal Score (PRD.md secao 2.3). indep_i = 1.0 fixo
-    (ver docstring do modulo)."""
-    now = utcnow()
-    since = now - timedelta(minutes=window_minutes)
-
-    actions = (
-        session.query(WalletAction)
+    linhas = (
+        session.query(WalletAction, Wallet)
+        .join(Wallet, Wallet.id == WalletAction.wallet_id)
+        .filter(WalletAction.action == "buy")
         .filter(WalletAction.resolved.is_(True))
+        .filter(WalletAction.processed.is_(False))
         .filter(WalletAction.token_id.isnot(None))
-        .filter(WalletAction.ts_observed >= since)
+        .filter(WalletAction.ts_observed >= desde)
+        .filter(Wallet.leaderboard_rank.isnot(None))
+        .filter(Wallet.leaderboard_rank <= top_n)
         .all()
     )
 
-    by_token: dict[int, list[WalletAction]] = {}
-    for a in actions:
-        by_token.setdefault(a.token_id, []).append(a)
+    # dedupe por carteira: dez compras da mesma baleia no mesmo token
+    # continuam sendo UMA baleia concordando.
+    por_token: dict[int, dict[int, Wallet]] = {}
+    acoes_por_token: dict[int, list[int]] = {}
+    for acao, wallet in linhas:
+        por_token.setdefault(acao.token_id, {})[wallet.id] = wallet
+        acoes_por_token.setdefault(acao.token_id, []).append(acao.id)
 
-    candidates = []
-    for token_id, token_actions in by_token.items():
-        wallet_ids = {a.wallet_id for a in token_actions}
-        if len(wallet_ids) < config.CRUZAMENTO_MIN_WALLETS:
+    candidatos = []
+    for token_id, carteiras in por_token.items():
+        if len(carteiras) < minimo:
             continue
-
-        numerator = 0.0
-        denominator = 0.0
-        for a in token_actions:
-            direction = 1.0 if a.action == "buy" else -1.0
-            w = decay_weight(a.ts_observed, now)
-            numerator += direction * w * 1.0  # indep_i = 1.0
-            denominator += w * 1.0
-
-        if denominator == 0:
-            continue
-        score = numerator / denominator
-        independence_sum = float(len(wallet_ids))  # indep_i=1.0 -> soma = contagem
-
-        if independence_sum < config.CRUZAMENTO_MIN_INDEPENDENCE_SUM:
-            continue
-
-        if score >= config.CRUZAMENTO_SCORE_BUY_THRESHOLD:
-            side = "buy"
-        elif score <= config.CRUZAMENTO_SCORE_SELL_THRESHOLD:
-            side = "sell"
-        else:
-            continue
-
-        candidates.append(
+        ordenadas = sorted(carteiras.values(), key=lambda w: w.leaderboard_rank or 9999)
+        handles = [w.handle for w in ordenadas]
+        candidatos.append(
             {
                 "token_id": token_id,
-                "side": side,
-                "score": score,
-                "wallet_count": len(wallet_ids),
-                "independence_sum": independence_sum,
-                "reason": (
-                    f"Cruzamento: {len(wallet_ids)} carteiras, score={score:.2f} "
-                    f"(limiar {'compra' if side == 'buy' else 'venda'}: "
-                    f"{config.CRUZAMENTO_SCORE_BUY_THRESHOLD if side == 'buy' else config.CRUZAMENTO_SCORE_SELL_THRESHOLD})."
+                "wallet_ids": [w.id for w in ordenadas],
+                "action_ids": acoes_por_token[token_id],
+                "handles": handles,
+                "motivo": (
+                    f"{len(carteiras)} baleias do top {top_n} compraram em {janela_horas:g}h: "
+                    + ", ".join(f"@{w.handle} (#{w.leaderboard_rank})" for w in ordenadas)
                 ),
             }
         )
 
-    return candidates
+    candidatos.sort(key=lambda c: -len(c["wallet_ids"]))
+    return candidatos
 
 
-def compute_wallet_category_candidates(session: Session) -> list[dict]:
-    """Para carteiras ja classificadas como urgente/emergentes, olha as
-    acoes de compra resolvidas ainda nao processadas e gera candidatos de
-    sinal - PRD.md secoes 2.1 e 2.2."""
-    wallets = session.query(Wallet).filter(Wallet.category.isnot(None)).all()
-    wallet_by_id = {w.id: w for w in wallets}
-    if not wallet_by_id:
+def baleias_que_sairam(session: Session, position: Position) -> list[str]:
+    """Handles das baleias do sinal que ja venderam este token depois que a
+    posicao abriu. Lista vazia = ninguem saiu ainda."""
+    ids = position.signal_wallet_ids or []
+    if not ids:
         return []
 
-    actions = (
-        session.query(WalletAction)
-        .filter(WalletAction.wallet_id.in_(wallet_by_id.keys()))
-        .filter(WalletAction.resolved.is_(True))
-        .filter(WalletAction.token_id.isnot(None))
-        .filter(WalletAction.action == "buy")
+    linhas = (
+        session.query(WalletAction, Wallet)
+        .join(Wallet, Wallet.id == WalletAction.wallet_id)
+        .filter(WalletAction.token_id == position.token_id)
+        .filter(WalletAction.wallet_id.in_(ids))
+        .filter(WalletAction.action == "sell")
+        .filter(WalletAction.ts_observed >= position.opened_at)
         .all()
     )
+    return sorted({wallet.handle for _, wallet in linhas})
 
-    candidates = []
-    for a in actions:
-        wallet = wallet_by_id[a.wallet_id]
-        candidates.append(
-            {
-                "token_id": a.token_id,
-                "side": "buy",
-                "category": wallet.category,
-                "wallet_handle": wallet.handle,
-                "wallet_action_id": a.id,
-                "reason": (
-                    f"{wallet.category.capitalize()}: @{wallet.handle} "
-                    f"(seguidores={wallet.followers_count}, pnl_all={wallet.pnl_allzeit_usd}) comprou."
-                ),
-            }
-        )
-    return candidates
+
+def marcar_processadas(session: Session, action_ids: list[int]) -> None:
+    """Tira estas acoes do calculo de sinal daqui pra frente. Chamado depois
+    que o candidato virou decisao (comprou, ou foi descartado por um motivo
+    que nao vai mudar no proximo ciclo) - nunca depois de falha de rede."""
+    if not action_ids:
+        return
+    (
+        session.query(WalletAction)
+        .filter(WalletAction.id.in_(action_ids))
+        .update({WalletAction.processed: True}, synchronize_session=False)
+    )
+    session.commit()

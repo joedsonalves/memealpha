@@ -4,10 +4,15 @@ autorizado pelo usuario, mesmo padrao do SISYPHOS/ROLLOUTLOUD. Ao contrario
 do CLAUDE-CONCIL (que desliga ferramentas de proposito porque so quer texto),
 aqui a pesquisa de verdade na internet e o ponto todo.
 
-Duas tarefas, 2x/dia cada (RESEARCH_INTERVAL_HOURS): research de portfolio
-(RF5) e snipe discovery (RF6). Nunca executa ordem direta - sempre devolve
-JSON estruturado que o runner interpreta, e sempre com whitelist de tokens
-pra fechar o vetor de prompt injection via resultado de busca malicioso.
+Tres tarefas, todas OPT-IN e desligadas por padrao (ADR 025): pesquisa de
+portfolio, caca de sniping e pesquisa de whitelist de lancamento. O usuario
+liga/desliga e ajusta o intervalo pelo dashboard, ou dispara uma rodada
+manual pelo botao - e le a resposta crua na propria tela.
+
+**Nenhuma delas opera.** Desde o ADR 025 a pesquisa e consultiva: nao compra,
+nao vende, nao mexe em posicao. Ela produz leitura para o humano decidir. A
+whitelist de tokens no prompt de portfolio continua, mesmo sem poder de
+ordem, porque limita o estrago de um resultado de busca malicioso.
 """
 
 import json
@@ -19,7 +24,7 @@ import time
 
 from sqlalchemy.orm import Session
 
-from . import config, token_filter
+from . import config, settings, token_filter
 from .models import Position, ResearchRun, SnipeTarget, Token, utcnow
 
 
@@ -105,7 +110,7 @@ SNIPE_SCHEMA = {
 }
 
 
-def run_claude_task(prompt: str, json_schema: dict, timeout: float = None) -> dict:
+def run_claude_task(prompt: str, json_schema: dict, timeout: float = None, budget_usd: float | None = None) -> dict:
     """Uma chamada ao Claude Code local. Retorna
     {"status": "ok"|"erro", "raw": str|None, "parsed": list|None, "error_detail": str|None, "duration_seconds": float}
     Nunca levanta excecao - erro vira um resultado normal, pra nao derrubar
@@ -122,7 +127,7 @@ def run_claude_task(prompt: str, json_schema: dict, timeout: float = None) -> di
         "--model", config.CLAUDE_MODEL,
         "--dangerously-skip-permissions",
         "--no-session-persistence",
-        "--max-budget-usd", str(config.CLAUDE_MAX_BUDGET_USD),
+        "--max-budget-usd", str(budget_usd if budget_usd is not None else config.CLAUDE_MAX_BUDGET_USD),
         "--json-schema", json.dumps(json_schema),
         "--append-system-prompt",
         (
@@ -176,7 +181,20 @@ def run_claude_task(prompt: str, json_schema: dict, timeout: float = None) -> di
     }
 
 
+CHAVE_DE_ATIVACAO = {
+    "portfolio": "pesquisa_portfolio_ativa",
+    "snipe_discovery": "pesquisa_sniping_ativa",
+}
+
+
 def should_run(session: Session, run_type: str) -> bool:
+    """Automatica so roda se estiver LIGADA na configuracao. O botao de
+    rodada manual do dashboard nao passa por aqui de proposito - manual e
+    manual, mesmo com a automatica desligada."""
+    chave = CHAVE_DE_ATIVACAO.get(run_type)
+    if chave is None or not settings.get(session, chave):
+        return False
+
     last = (
         session.query(ResearchRun)
         .filter_by(run_type=run_type)
@@ -185,12 +203,13 @@ def should_run(session: Session, run_type: str) -> bool:
     )
     if last is None:
         return True
-    return (utcnow() - last.ts).total_seconds() >= config.RESEARCH_INTERVAL_HOURS * 3600
+    intervalo_horas = settings.get(session, "pesquisa_intervalo_horas")
+    return (utcnow() - last.ts).total_seconds() >= intervalo_horas * 3600
 
 
 def radar_tokens(session: Session) -> list[Token]:
-    """Whitelist do RF5: tokens com posicao aberta em QUALQUER categoria/
-    portfolio A - e o que da pra chamar de 'radar' com o que existe hoje."""
+    """Whitelist do RF5: os tokens com posicao aberta hoje - e o que da pra
+    chamar de 'radar' com o que existe."""
     token_ids = {
         p.token_id
         for p in session.query(Position).filter(Position.closed_at.is_(None)).all()
@@ -215,8 +234,11 @@ def build_portfolio_research_prompt(tokens: list[Token]) -> str:
         "",
         "Para cada token da lista, pesquise contexto atual (noticias, atividade social, sentimento) usando as",
         "ferramentas disponiveis (Agent-Reach para Twitter/Reddit/web, se instalado) e decida se o MemeAlpha",
-        "deveria comprar mais (buy), vender a posicao (sell), ou nao mexer (hold) - do ponto de vista de uma",
-        "segunda opiniao que roda em paralelo ao sinal puro de whale-tracking, nao substituindo-o.",
+        "deveria comprar mais (buy), vender a posicao (sell), ou nao mexer (hold).",
+        "",
+        "Isto e uma SEGUNDA OPINIAO para um humano ler - sua resposta nao executa ordem nenhuma. Escreva a",
+        "justificativa como quem explica a um operador com pressa: o que voce achou, onde achou, e o que",
+        "isso muda. Se nao encontrou nada relevante sobre um token, diga isso em vez de encher linguica.",
         "",
         "Responda em JSON, um item por token da lista, com contract_address EXATAMENTE como fornecido acima.",
     ]
@@ -260,7 +282,7 @@ def _items(parsed) -> list:
 def run_portfolio_research(session: Session) -> ResearchRun:
     tokens = radar_tokens(session)
     prompt = build_portfolio_research_prompt(tokens)
-    result = run_claude_task(prompt, PORTFOLIO_SCHEMA)
+    result = run_claude_task(prompt, PORTFOLIO_SCHEMA, budget_usd=settings.get(session, "pesquisa_teto_usd"))
 
     run = ResearchRun(
         run_type="portfolio",
@@ -279,7 +301,7 @@ def run_portfolio_research(session: Session) -> ResearchRun:
 
 def run_snipe_discovery(session: Session) -> ResearchRun:
     prompt = build_snipe_discovery_prompt()
-    result = run_claude_task(prompt, SNIPE_SCHEMA)
+    result = run_claude_task(prompt, SNIPE_SCHEMA, budget_usd=settings.get(session, "pesquisa_teto_usd"))
     items = _items(result["parsed"]) if result["status"] == "ok" else []
 
     run = ResearchRun(
@@ -326,3 +348,86 @@ def run_snipe_discovery(session: Session) -> ResearchRun:
         session.commit()
 
     return run
+
+
+# --- Pesquisa de whitelist de lancamento -----------------------------------
+# Nao e sinal de trade: e reconhecimento de terreno. O objetivo e descobrir
+# como se participa de um lancamento (allowlist, KYC, deposito minimo, se ha
+# API/doc publica) pra decidir, com base em fato, se vale construir uma
+# aplicacao/carteira propria pra operar no exato lancamento - ver ADR 025.
+
+WHITELIST_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "pergunta": {"type": "string"},
+                    "achado": {"type": "string"},
+                    "fontes": {"type": "array", "items": {"type": "string"}},
+                    "viabilidade_automacao": {
+                        "type": "string",
+                        "enum": ["alta", "media", "baixa", "desconhecida"],
+                    },
+                    "o_que_falta": {"type": "string"},
+                },
+                "required": ["pergunta", "achado", "fontes", "viabilidade_automacao"],
+            },
+        }
+    },
+    "required": ["items"],
+}
+
+
+def build_whitelist_research_prompt() -> str:
+    return "\n".join([
+        "Voce e o pesquisador de infraestrutura do MemeAlpha, um bot de trade de memecoins que hoje opera",
+        "em banca ficticia. Esta tarefa NAO e sobre escolher token - e sobre entender as REGRAS DE ACESSO",
+        "a lancamentos de memecoin, pra decidir se vale construir uma aplicacao propria que participe deles.",
+        "",
+        "Pesquise na internet (documentacao oficial, Twitter/X, Discord publico, Reddit, GitHub) e responda:",
+        "",
+        "1. Como funciona a whitelist/allowlist de lancamento de token na Robinhood Chain? Existe processo",
+        "   publico, ou e por convite/sorteio? Quais os requisitos (KYC, deposito minimo, tempo de conta,",
+        "   holding de algum ativo)?",
+        "2. As mesmas perguntas para as plataformas de lancamento mais usadas hoje pelas memecoins que",
+        "   aparecem no fomo.family (identifique quais sao antes de responder).",
+        "3. Existe API publica, SDK, contrato documentado ou endpoint que permita a um programa participar do",
+        "   lancamento sem interface grafica? Cite o link exato da documentacao quando existir.",
+        "4. O que os Termos de Uso dessas plataformas dizem sobre automacao/bots? Seja literal: cite o trecho",
+        "   e a fonte. Se proibirem, diga que proibem - nao suavize.",
+        "5. O que, na pratica, seria preciso pra um programa comprar no exato momento do lancamento e vender",
+        "   em seguida (carteira propria, RPC, gas, limite de rate, protecao anti-bot)?",
+        "",
+        "Regras da resposta: cite FONTE (URL) para cada achado. Onde nao achar informacao confiavel, diga",
+        "'nao encontrei' e marque viabilidade_automacao='desconhecida' - nunca preencha com suposicao.",
+        "Responda em JSON conforme o schema.",
+    ])
+
+
+def run_whitelist_research(session: Session) -> ResearchRun:
+    prompt = build_whitelist_research_prompt()
+    result = run_claude_task(prompt, WHITELIST_SCHEMA, budget_usd=settings.get(session, "pesquisa_teto_usd"))
+
+    run = ResearchRun(
+        run_type="whitelist",
+        prompt_sent=prompt,
+        raw_response=result["raw"],
+        structured_output=_items(result["parsed"]) if result["status"] == "ok" else result["parsed"],
+        status=result["status"],
+        error_detail=result["error_detail"],
+        duration_seconds=result["duration_seconds"],
+        cost_usd=result.get("cost_usd"),
+    )
+    session.add(run)
+    session.commit()
+    return run
+
+
+EXECUTORES = {
+    "portfolio": run_portfolio_research,
+    "snipe_discovery": run_snipe_discovery,
+    "whitelist": run_whitelist_research,
+}

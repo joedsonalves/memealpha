@@ -175,14 +175,21 @@ def get_leaderboard(ctx: BrowserContext, limit: int = 150) -> list[dict]:
         except Exception:
             pass  # se o filtro ja estiver em ALL, ou o seletor mudar, segue com o que tem
 
-        rows = page.locator('a[href^="/profile/"]').all()
+        # mesma razao do _links_de_token: uma ida ao navegador em vez de duas
+        # por linha do ranking (com 100 linhas, isso dominava o tempo).
+        linhas_crus = page.evaluate(
+            """() => Array.from(document.querySelectorAll('a[href^="/profile/"]')).map(a => ({
+                href: a.getAttribute('href') || '',
+                linhas: (a.innerText || '').trim().split('\\n'),
+            }))"""
+        )
+
         out = []
-        for row in rows[:limit]:
-            href = row.get_attribute("href") or ""
-            handle = href.replace("/profile/", "").strip("/")
+        for row in linhas_crus[:limit]:
+            handle = (row.get("href") or "").replace("/profile/", "").strip("/")
             if not handle:
                 continue
-            lines = row.inner_text().strip().split("\n")
+            lines = row.get("linhas") or []
             if len([l for l in lines if l.strip()]) < 3:
                 continue
             parsed = parse_leaderboard_row(lines)
@@ -202,6 +209,28 @@ def get_leaderboard(ctx: BrowserContext, limit: int = 150) -> list[dict]:
 # ja visto noutra carteira no mesmo ciclo - varios wallets costumam ter
 # comprado o mesmo token em alta.
 _symbol_search_cache: dict[str, tuple[str, str] | None] = {}
+
+
+# Ler os links de token um a um custa um round-trip de CDP POR ATRIBUTO, e a
+# pagina tem dezenas deles. Com varios simbolos novos pra resolver, era isso
+# que fazia a leitura de UM perfil levar minutos - e, com 30 perfis por ciclo,
+# o sinal chegava velho. Um evaluate traz tudo de uma vez.
+_LINKS_DE_TOKEN_JS = """() => Array.from(document.querySelectorAll('a[href^="/tokens/"]')).map(a => ({
+    href: a.getAttribute('href') || '',
+    texto: (a.innerText || '').trim().split('\\n')[0].trim(),
+}))"""
+
+
+def _links_de_token(page: Page) -> list[tuple[str, str, str]]:
+    """[(chain, address, primeira_linha_do_texto)] de todos os links /tokens/
+    da pagina, numa unica ida ao navegador."""
+    saida = []
+    for item in page.evaluate(_LINKS_DE_TOKEN_JS):
+        partes = (item.get("href") or "").strip("/").split("/")
+        if len(partes) != 3:
+            continue
+        saida.append((partes[1], partes[2], (item.get("texto") or "").strip()))
+    return saida
 
 
 def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
@@ -236,33 +265,16 @@ def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
         # muitos simbolos novos (ver ADR 014). Nao limpa o campo depois - o
         # proximo simbolo buscado ja sobrescreve o valor.
         deadline = time.monotonic() + 1.2
-        while time.monotonic() < deadline:
-            found = False
-            for link in page.locator('a[href^="/tokens/"]').all():
-                href = link.get_attribute("href") or ""
-                parts = href.strip("/").split("/")
-                if len(parts) != 3:
-                    continue
-                text = link.inner_text().strip()
-                first_line = text.split("\n")[0].strip() if text else ""
-                if first_line.upper() == key:
-                    found = True
-                    break
-            if found:
+        matches = set()
+        while True:
+            matches = {
+                (chain, address)
+                for chain, address, texto in _links_de_token(page)
+                if texto.upper() == key
+            }
+            if matches or time.monotonic() >= deadline:
                 break
             page.wait_for_timeout(150)
-
-        matches = set()
-        for link in page.locator('a[href^="/tokens/"]').all():
-            href = link.get_attribute("href") or ""
-            parts = href.strip("/").split("/")
-            if len(parts) != 3:
-                continue
-            _, chain, address = parts
-            text = link.inner_text().strip()
-            first_line = text.split("\n")[0].strip() if text else ""
-            if first_line.upper() == key:
-                matches.add((chain, address))
 
         if len(matches) == 1:
             result = matches.pop()
@@ -313,16 +325,9 @@ def get_wallet_profile(ctx: BrowserContext, handle: str) -> dict:
         # symbol -> contract, a partir dos links /tokens/<chain>/<address> que
         # aparecem na secao de posicoes/trending desta pagina.
         symbol_to_token = {}
-        for link in page.locator('a[href^="/tokens/"]').all():
-            href = link.get_attribute("href") or ""
-            parts = href.strip("/").split("/")
-            if len(parts) != 3:
-                continue
-            _, chain, address = parts
-            text = link.inner_text().strip()
-            first_line = text.split("\n")[0].strip() if text else ""
-            if first_line and first_line not in symbol_to_token:
-                symbol_to_token[first_line] = (chain, address)
+        for chain, address, texto in _links_de_token(page):
+            if texto and texto not in symbol_to_token:
+                symbol_to_token[texto] = (chain, address)
 
         swaps = _parse_swaps_section(body)
         for swap in swaps:

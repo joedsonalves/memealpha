@@ -16,10 +16,12 @@ import statistics
 
 from sqlalchemy.orm import Session
 
-from . import alerts, config
+from . import alerts, settings, simulation
 from .models import Baseline, CategoryGate, Trade, utcnow
 
-CATEGORIES = ["urgente", "emergentes", "cruzamento", "sniping", "relampago"]
+# Uma estrategia so desde o ADR 025 - a lista existe pro codigo que itera
+# categorias continuar funcionando sem virar caso especial.
+CATEGORIES = [simulation.CATEGORIA]
 
 
 def _fmt(v: float | None) -> str:
@@ -78,12 +80,11 @@ def compute_category_metrics(session: Session, category: str) -> dict:
         if stdev > 0:
             sharpe = statistics.fmean(pnl_pct_list) / stdev
 
-    # Drawdown sobre uma curva de equity aproximada (banca inicial unica por
-    # categoria, config.FICTITIOUS_STARTING_CASH_USD) - a banca real por
-    # categoria/portfolio e menor por causa do sizing (CATEGORY_MAX_POSITION_PCT),
-    # entao isto SUBESTIMA o drawdown percentual real. Aproximacao
+    # Drawdown sobre uma curva de equity aproximada, partindo da banca
+    # inicial configurada. Como o sizing limita cada entrada a uma fracao da
+    # banca, isto SUBESTIMA o drawdown percentual real. Aproximacao
     # documentada, nao escondida - refinar quando o volume de trades pedir.
-    equity = config.FICTITIOUS_STARTING_CASH_USD
+    equity = settings.get(session, "banca_inicial_usd")
     peak = equity
     max_dd_pct = 0.0
     for pnl in pnl_usd_list:
@@ -122,7 +123,7 @@ def compute_category_metrics(session: Session, category: str) -> dict:
         "avg_buyhold_pct": avg_buyhold_pct,
         "avg_random_basket_pct": avg_random_basket_pct,
         "beats_baselines": beats_baselines,
-        "gate_met": n >= config.VALIDATION_GATE_MIN_TRADES,
+        "gate_met": n >= settings.get(session, "gate_min_trades"),
     }
 
 
@@ -135,6 +136,9 @@ def check_and_apply_gate(session: Session, category: str) -> None:
     """PRD.md secao 10: 'falsificacao automatica'. So LIGA o desligamento -
     nunca reabilita sozinho, mesmo que as metricas melhorem depois; reverter
     e decisao humana. Chamado uma vez por categoria a cada ciclo do runner."""
+    if not settings.get(session, "gate_validacao_ativo"):
+        return  # gate desligado na configuracao - decisao consciente do usuario
+
     metrics = compute_category_metrics(session, category)
     if not metrics["gate_met"]:
         return  # menos que VALIDATION_GATE_MIN_TRADES fechados - gate ainda nao pode falar nada

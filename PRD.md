@@ -1,5 +1,17 @@
 # PRD — MemeAlpha (v2)
 
+> **Leia isto antes do resto (13/09/2026).** Boa parte do desenho abaixo foi substituída pelo
+> [[MemeAlpha-Vault/decisoes/ADR 025 - Banca unica, regra das baleias do top 30 e configuracao editavel|ADR 025]],
+> depois da Run 1. O que **mudou**: as cinco categorias de sinal (Urgente, Emergentes, Cruzamento,
+> Sniping, Relâmpago) e os portfólios A/B deram lugar a **uma estratégia e uma banca**; o Signal
+> Score ponderado com decay (§2.3) deu lugar a "N baleias do top X compraram"; stop-loss,
+> take-profit e time-stop por categoria (§3) deram lugar a "sai quando a baleia do sinal sai";
+> e a pesquisa por IA (§5 e §6) virou **consultiva e opt-in** — não abre nem fecha posição.
+> O que **continua valendo**: o modelo de execução simulada e slippage (§7), o Scam Gate (§4), os
+> baselines e o gate de falsificação automática (§8 e §10), o esquema de dados (§7) e os requisitos
+> não-funcionais (§11). As seções superadas ficam aqui de propósito — é onde está escrito por que
+> se tentou daquele jeito.
+
 > v2: incorpora o veredito do Conselho (CLAUDE-CONCIL, adaptado para cripto/finanças — veredito
 > completo em `MemeAlpha-Vault/sessoes/2026-09-10 - PRD MemeAlpha - veredito do Conselho.md`) e
 > duas descobertas desta sessão: (1) confirmação de que o fomo.family reflete dados on-chain reais,

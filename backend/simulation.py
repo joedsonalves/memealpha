@@ -1,37 +1,37 @@
-"""Motor de simulacao (PRD.md secao 3 e 7): checagem de posicao existente,
-slippage modelado, execucao simulada contra a banca ficticia por categoria
-e portfolio (A = sinal puro, B = sinal + ajuste da LLM - ver ADR 018).
+"""Motor de simulacao: uma banca so, um portfolio so (ver ADR 025).
+
+Antes eram 8 bancas isoladas (5 categorias x portfolios A/B). Virou uma
+unica, porque comparar 8 bancas com 15 trades fechados nao respondia nada -
+so dividia a amostra por 8. As colunas `category`/`portfolio` continuam no
+schema para o historico antigo continuar legivel; tudo que e escrito agora
+usa CATEGORIA/PORTFOLIO abaixo.
+
+Slippage e taxa continuam modelados (PRD.md secao 7): preco de tela nao e
+preco de execucao, e fingir que e seria mentir para si mesmo no relatorio.
 """
 
 from sqlalchemy.orm import Session
 
-from . import baselines, config
+from . import baselines, config, settings
 from .models import FictitiousWallet, Position, Token, Trade, utcnow
 
-CATEGORY_MAX_POSITION_PCT = {
-    "urgente": config.URGENTE_MAX_POSITION_PCT_OF_BANKROLL,
-    "emergentes": config.EMERGENTE_MAX_POSITION_PCT_OF_BANKROLL,
-    "cruzamento": config.CRUZAMENTO_MAX_POSITION_PCT_OF_BANKROLL,
-    "sniping": config.SNIPE_MAX_POSITION_PCT_OF_BANKROLL,
-    "relampago": config.RELAMPAGO_MAX_POSITION_PCT_OF_BANKROLL,
-}
+CATEGORIA = "baleias"
+PORTFOLIO = "A"
 
 
-def get_open_position(session: Session, token_id: int, category: str, portfolio: str = "A") -> Position | None:
+def get_open_position(session: Session, token_id: int) -> Position | None:
     return (
         session.query(Position)
-        .filter_by(token_id=token_id, category=category, portfolio=portfolio)
+        .filter_by(token_id=token_id, category=CATEGORIA, portfolio=PORTFOLIO)
         .filter(Position.closed_at.is_(None))
         .one_or_none()
     )
 
 
-def check_existing_position(session: Session, token_id: int, category: str, portfolio: str = "A") -> str:
-    """PRD.md secao 3: roda ANTES do Scam Gate, por ser mais barata.
-    Devolve 'entrar_do_zero' | 'ignorar' - v1 nao implementa reforcar/reduzir
-    ainda (fica configuravel depois, PRD.md secao 3)."""
-    existing = get_open_position(session, token_id, category, portfolio)
-    return "ignorar" if existing is not None else "entrar_do_zero"
+def tem_posicao_aberta(session: Session, token_id: int) -> bool:
+    """PRD.md secao 3: checagem de posicao existente roda ANTES do Scam Gate,
+    por ser muito mais barata (uma query local vs. uma pagina na rede)."""
+    return get_open_position(session, token_id) is not None
 
 
 def compute_slippage_pct(size_usd: float, liquidity_usd: float | None) -> float:
@@ -41,33 +41,59 @@ def compute_slippage_pct(size_usd: float, liquidity_usd: float | None) -> float:
     return min(size_usd / (2 * liquidity_usd), 0.5)  # nunca modela >50% de impacto
 
 
-def compute_position_size_usd(category: str, bankroll_usd: float, liquidity_usd: float | None) -> float:
-    max_by_bankroll = bankroll_usd * CATEGORY_MAX_POSITION_PCT[category]
+def compute_position_size_usd(session: Session, bankroll_usd: float, liquidity_usd: float | None) -> float:
+    """Menor entre: % da banca, teto em dolar, e 1% da liquidez do pool.
+
+    O teto existe porque com poucos sinais por dia a % sozinha faz um unico
+    trade carregar a banca inteira; o limite de liquidez existe porque uma
+    ordem grande demais para o pool nao seria executavel no mundo real - o
+    slippage modelado ficaria fantasioso.
+    """
+    limites = [bankroll_usd * settings.get(session, "stake_pct_banca")]
+
+    teto = settings.get(session, "stake_teto_usd")
+    if teto > 0:
+        limites.append(teto)
+
     if liquidity_usd:
-        max_by_liquidity = liquidity_usd * config.MAX_POSITION_PCT_OF_POOL_LIQUIDITY
-        return max(0.0, min(max_by_bankroll, max_by_liquidity))
-    return max(0.0, max_by_bankroll)
+        limites.append(liquidity_usd * config.MAX_POSITION_PCT_OF_POOL_LIQUIDITY)
+
+    return max(0.0, min(limites))
 
 
-def get_fictitious_wallet(session: Session, category: str, portfolio: str = "A") -> FictitiousWallet:
-    return session.query(FictitiousWallet).filter_by(category=category, portfolio=portfolio).one()
+def get_fictitious_wallet(session: Session) -> FictitiousWallet:
+    wallet = (
+        session.query(FictitiousWallet)
+        .filter_by(category=CATEGORIA, portfolio=PORTFOLIO)
+        .one_or_none()
+    )
+    if wallet is None:
+        wallet = FictitiousWallet(
+            category=CATEGORIA,
+            portfolio=PORTFOLIO,
+            cash_usd=settings.get(session, "banca_inicial_usd"),
+        )
+        session.add(wallet)
+        session.commit()
+    return wallet
 
 
 def execute_simulated_buy(
     session: Session,
     token: Token,
-    category: str,
     price_usd: float,
     liquidity_usd: float | None,
     reason: str,
-    scam_check_id: int | None,
-    portfolio: str = "A",
+    scam_check_id: int | None = None,
+    signal_wallet_ids: list[int] | None = None,
     research_run_id: int | None = None,
     config_version_id: int | None = None,
 ) -> Trade | None:
-    wallet = get_fictitious_wallet(session, category, portfolio)
-    size_usd = compute_position_size_usd(category, wallet.cash_usd, liquidity_usd)
-    if size_usd < 1.0:
+    wallet = get_fictitious_wallet(session)
+    size_usd = compute_position_size_usd(session, wallet.cash_usd, liquidity_usd)
+    if size_usd > wallet.cash_usd:
+        size_usd = wallet.cash_usd
+    if size_usd < settings.get(session, "stake_minimo_usd"):
         return None  # banca insuficiente ou liquidez baixa demais pra operar
 
     slippage_pct = compute_slippage_pct(size_usd, liquidity_usd)
@@ -77,8 +103,8 @@ def execute_simulated_buy(
     now = utcnow()
     trade = Trade(
         token_id=token.id,
-        category=category,
-        portfolio=portfolio,
+        category=CATEGORIA,
+        portfolio=PORTFOLIO,
         side="buy",
         ts_signal=now,
         ts_fill=now,
@@ -94,21 +120,25 @@ def execute_simulated_buy(
     )
     session.add(trade)
 
-    position = get_open_position(session, token.id, category, portfolio)
+    position = get_open_position(session, token.id)
     if position is None:
         position = Position(
             token_id=token.id,
-            category=category,
-            portfolio=portfolio,
+            category=CATEGORIA,
+            portfolio=PORTFOLIO,
             quantity=quantity,
             avg_entry_price_usd=fill_price,
             opened_at=now,
+            signal_wallet_ids=signal_wallet_ids or [],
         )
         session.add(position)
     else:
         total_cost = position.quantity * position.avg_entry_price_usd + quantity * fill_price
         position.quantity += quantity
         position.avg_entry_price_usd = total_cost / position.quantity
+        # reforco de posicao herda as baleias novas tambem - a saida passa a
+        # considerar qualquer uma das duas levas.
+        position.signal_wallet_ids = sorted(set((position.signal_wallet_ids or []) + (signal_wallet_ids or [])))
 
     wallet.cash_usd -= size_usd
     wallet.updated_at = now
@@ -120,17 +150,15 @@ def execute_simulated_buy(
 def execute_simulated_sell(
     session: Session,
     token: Token,
-    category: str,
     price_usd: float,
     liquidity_usd: float | None,
     reason: str,
-    portfolio: str = "A",
 ) -> Trade | None:
-    position = get_open_position(session, token.id, category, portfolio)
+    position = get_open_position(session, token.id)
     if position is None or position.quantity <= 0:
         return None
 
-    wallet = get_fictitious_wallet(session, category, portfolio)
+    wallet = get_fictitious_wallet(session)
     size_usd = position.quantity * price_usd
     slippage_pct = compute_slippage_pct(size_usd, liquidity_usd)
     fill_price = price_usd * (1 - slippage_pct) * (1 - config.SIMULATED_FEE_PCT)
@@ -143,8 +171,8 @@ def execute_simulated_sell(
 
     trade = Trade(
         token_id=token.id,
-        category=category,
-        portfolio=portfolio,
+        category=CATEGORIA,
+        portfolio=PORTFOLIO,
         side="sell",
         ts_signal=now,
         ts_fill=now,
