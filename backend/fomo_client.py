@@ -103,9 +103,63 @@ def _parse_relative_time(text: str) -> datetime | None:
     return utcnow() - delta
 
 
+_RANK_LINE_RE = re.compile(r"^(\d+)\.$")
+
+
+def parse_leaderboard_row(lines: list[str]) -> dict:
+    """Extrai rank/nome/PnL/trades das linhas de UMA linha do leaderboard.
+
+    Separado de get_leaderboard pra dar pra testar sem navegador - este
+    parser ja errou feio uma vez e o erro passou meses despercebido.
+
+    O layout NAO e fixo: as linhas fora do podio comecam com a posicao
+    ("12."), as do podio nao (o site poe medalha no lugar). Fatiar por
+    indice (`lines[2:-1]`) por isso pegava o @handle junto, e como o regex
+    de dinheiro aceita o primeiro numero que encontrar, o PnL de quem tem
+    digito no handle virava lixo: @trencHog8 -> $8, @cryptochi3f_ -> $3,
+    @0xAvast -> $0 (PnL real: $863k, $1.3M, $2.1M). Efeito: as carteiras
+    MAIORES ficavam abaixo de CATEGORIA_MIN_PNL_USD e nunca eram
+    classificadas - o bot ignorava justamente quem ele existe pra seguir.
+
+    Por isso aqui nada e por posicao: o rank e a linha que casa "N.", o
+    nome e a primeira linha que nao e rank nem @handle, o PnL e a primeira
+    linha com "$", e trades e a ultima (se nao for a do "$").
+    """
+    lines = [l.strip() for l in lines if l and l.strip()]
+
+    rank = None
+    if lines and (m := _RANK_LINE_RE.match(lines[0])):
+        rank = int(m.group(1))
+        lines = lines[1:]
+
+    display_name = next((l for l in lines if not l.startswith("@")), None)
+
+    pnl_usd = None
+    for i, line in enumerate(lines):
+        if "$" not in line:
+            continue
+        value = _parse_money(line)
+        if value is not None:
+            # o sinal vem em linha propria ("+" / "-"), separado do valor
+            if line.startswith("-") or (i > 0 and lines[i - 1] == "-"):
+                value = -abs(value)
+            pnl_usd = value
+        break
+
+    last = lines[-1] if lines else ""
+    trades_count_approx = None if "$" in last else _parse_compact_number(last)
+
+    return {
+        "rank": rank,
+        "display_name": display_name,
+        "pnl_usd": pnl_usd,
+        "trades_count_approx": trades_count_approx,
+    }
+
+
 def get_leaderboard(ctx: BrowserContext, limit: int = 150) -> list[dict]:
     """Le o painel de leaderboard (por padrao, filtro ALL de tempo). Retorna
-    lista de {handle, display_name, pnl_usd, trades_count_approx}.
+    lista de {handle, rank, display_name, pnl_usd, trades_count_approx}.
     """
     page = ctx.new_page()
     try:
@@ -128,21 +182,16 @@ def get_leaderboard(ctx: BrowserContext, limit: int = 150) -> list[dict]:
             handle = href.replace("/profile/", "").strip("/")
             if not handle:
                 continue
-            text = row.inner_text().strip()
-            lines = [l for l in text.split("\n") if l != ""]
-            if len(lines) < 4:
+            lines = row.inner_text().strip().split("\n")
+            if len([l for l in lines if l.strip()]) < 3:
                 continue
-            display_name = lines[0]
-            pnl_usd = _parse_money("".join(lines[2:-1])) if len(lines) >= 4 else None
-            trades_count_approx = _parse_compact_number(lines[-1])
-            out.append(
-                {
-                    "handle": handle,
-                    "display_name": display_name,
-                    "pnl_usd": pnl_usd,
-                    "trades_count_approx": trades_count_approx,
-                }
-            )
+            parsed = parse_leaderboard_row(lines)
+            # rank do DOM e melhor que a posicao na lista (linhas podem vir
+            # fora de ordem ou repetidas na lista virtualizada); so cai pra
+            # ordem de leitura quando o site nao mostra o numero (podio).
+            if parsed["rank"] is None:
+                parsed["rank"] = len(out) + 1
+            out.append({"handle": handle, **parsed})
         return out
     finally:
         page.close()
