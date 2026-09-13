@@ -30,6 +30,10 @@ antes de mexer nela; o resumo só diz que ela existe.
 - **Banca fictícia**: nenhuma execução de compra/venda real ou conexão de carteira com fundos
   reais sem autorização explícita do usuário — ver
   `MemeAlpha-Vault/regras/Banca ficticia ate autorizacao explicita.md`.
+- **Sniping de lançamento não é escopo daqui** (decidido em 13/09/2026): virou projeto à parte, em
+  outra pasta. O MemeAlpha é o bot de seguir baleia. O que fica deste assunto no repo é a pesquisa
+  consultiva (whitelist de lançamento e lista de candidatos) — reconhecimento de terreno, nunca
+  execução. Ver `MemeAlpha-Vault/medicoes/Carteira propria e em quantas redes fundear.md`.
 
 ## Arquitetura (resumo)
 
