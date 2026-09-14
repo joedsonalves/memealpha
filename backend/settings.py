@@ -41,6 +41,12 @@ DEFINICOES: list[Definicao] = [
               "Quantas baleias distintas do top N comprando o mesmo token disparam a compra.", "Compra"),
     Definicao("janela_sinal_horas", "float", 6.0, "Janela do sinal (horas)",
               "As compras das baleias precisam ter sido vistas dentro desta janela para contarem juntas.", "Compra"),
+    Definicao("compra_minima_baleia_usd", "float", 500.0, "Compra mínima da baleia (US$)",
+              "Compra de baleia abaixo disto não conta como sinal - poeira de $3 não é convicção. "
+              "0 aceita qualquer valor.", "Compra"),
+    Definicao("exigir_baleia_ainda_dentro", "bool", True, "Exigir que a baleia ainda esteja dentro",
+              "Só conta a baleia se a última ação dela NAQUELE token for uma compra. Sem isto o bot "
+              "entra atrás de quem já começou a vender.", "Compra"),
     Definicao("max_posicoes_abertas", "int", 20, "Máximo de posições abertas",
               "Trava de risco: 0 desliga o limite. Impede a banca inteira virar 50 posições minúsculas.", "Compra"),
 

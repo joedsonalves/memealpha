@@ -41,9 +41,10 @@ def candidatos_de_compra(session: Session) -> list[dict]:
     top_n = settings.get(session, "top_n_baleias")
     minimo = settings.get(session, "min_baleias")
     janela_horas = settings.get(session, "janela_sinal_horas")
+    compra_minima = settings.get(session, "compra_minima_baleia_usd")
     desde = utcnow() - timedelta(hours=janela_horas)
 
-    linhas = (
+    consulta = (
         session.query(WalletAction, Wallet)
         .join(Wallet, Wallet.id == WalletAction.wallet_id)
         .filter(WalletAction.action == "buy")
@@ -53,8 +54,12 @@ def candidatos_de_compra(session: Session) -> list[dict]:
         .filter(WalletAction.ts_observed >= desde)
         .filter(Wallet.leaderboard_rank.isnot(None))
         .filter(Wallet.leaderboard_rank <= top_n)
-        .all()
     )
+    if compra_minima > 0:
+        # poeira de $3 nao e convicção - 20% das compras coletadas ficam
+        # abaixo de $100, e varias abaixo de $10.
+        consulta = consulta.filter(WalletAction.size_usd_estimate >= compra_minima)
+    linhas = consulta.all()
 
     # dedupe por carteira: dez compras da mesma baleia no mesmo token
     # continuam sendo UMA baleia concordando.
@@ -63,6 +68,9 @@ def candidatos_de_compra(session: Session) -> list[dict]:
     for acao, wallet in linhas:
         por_token.setdefault(acao.token_id, {})[wallet.id] = wallet
         acoes_por_token.setdefault(acao.token_id, []).append(acao.id)
+
+    if settings.get(session, "exigir_baleia_ainda_dentro"):
+        por_token = _somente_quem_ainda_esta_dentro(session, por_token)
 
     candidatos = []
     for token_id, carteiras in por_token.items():
@@ -85,6 +93,51 @@ def candidatos_de_compra(session: Session) -> list[dict]:
 
     candidatos.sort(key=lambda c: -len(c["wallet_ids"]))
     return candidatos
+
+
+def _somente_quem_ainda_esta_dentro(
+    session: Session, por_token: dict[int, dict[int, Wallet]]
+) -> dict[int, dict[int, Wallet]]:
+    """Descarta a baleia cuja ULTIMA acao observada naquele token foi venda.
+
+    Sem isto o bot entra atras de quem ja esta saindo - e nao em teoria:
+    pego no trade #1 (token AI). A carteira @notanicecat69 comprou as 15:27,
+    vendeu DUAS VEZES as 19:24, e as 19:37 o bot comprou contando a compra
+    dela das 15:27 como se ela ainda estivesse dentro. Vendeu 34 min depois,
+    no prejuizo, quando a venda seguinte dela apareceu.
+
+    Olha o historico inteiro da carteira naquele token, nao so a janela do
+    sinal: uma venda 10 minutos antes da janela continua significando que
+    ela esta saindo.
+    """
+    pares = [(token_id, wallet_id) for token_id, carteiras in por_token.items() for wallet_id in carteiras]
+    if not pares:
+        return por_token
+
+    token_ids = {t for t, _ in pares}
+    wallet_ids = {w for _, w in pares}
+    acoes = (
+        session.query(WalletAction)
+        .filter(WalletAction.token_id.in_(token_ids))
+        .filter(WalletAction.wallet_id.in_(wallet_ids))
+        .order_by(WalletAction.ts_observed)
+        .all()
+    )
+
+    ultima_acao: dict[tuple[int, int], str] = {}
+    for acao in acoes:
+        ultima_acao[(acao.token_id, acao.wallet_id)] = acao.action
+
+    filtrado: dict[int, dict[int, Wallet]] = {}
+    for token_id, carteiras in por_token.items():
+        dentro = {
+            wallet_id: wallet
+            for wallet_id, wallet in carteiras.items()
+            if ultima_acao.get((token_id, wallet_id)) == "buy"
+        }
+        if dentro:
+            filtrado[token_id] = dentro
+    return filtrado
 
 
 def baleias_que_sairam(session: Session, position: Position) -> list[str]:
