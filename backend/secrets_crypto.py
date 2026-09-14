@@ -65,3 +65,38 @@ def load_storage_state() -> dict | None:
         return state
 
     return None
+
+
+# --- Segredos avulsos (chaves de API) -------------------------------------
+# Mesma chave Fernet da sessao. Guardado em ~/.memealpha/secrets/<nome>.enc,
+# fora da arvore do projeto e fora do git - nenhuma chave de API entra em
+# arquivo versionado, nem em log.
+
+def _secret_path(nome: str) -> str:
+    return os.path.join(config.MEMEALPHA_HOME, "secrets", f"{nome}.enc")
+
+
+def save_secret(nome: str, valor: str) -> None:
+    fernet = Fernet(_get_or_create_key())
+    caminho = _secret_path(nome)
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    with open(caminho, "wb") as f:
+        f.write(fernet.encrypt(valor.encode("utf-8")))
+    try:
+        os.chmod(caminho, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+
+
+def load_secret(nome: str) -> str | None:
+    """None quando o segredo nao foi configurado - quem chama trata isso como
+    'essa fonte de dado esta indisponivel', nunca como erro fatal."""
+    caminho = _secret_path(nome)
+    if not os.path.exists(caminho):
+        return None
+    try:
+        fernet = Fernet(_get_or_create_key())
+        with open(caminho, "rb") as f:
+            return fernet.decrypt(f.read()).decode("utf-8")
+    except Exception:
+        return None
