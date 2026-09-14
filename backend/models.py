@@ -50,6 +50,12 @@ class Token(Base):
     launched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     launch_factory: Mapped[str | None] = mapped_column(String(64), nullable=True)
     launch_factory_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Projeto listado (rank de mercado e/ou exchange centralizada) - muda a
+    # estrategia de saida inteira daquele trade, ver ADR 029.
+    projeto_listado: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    listado_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    listado_cexs: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    listado_checado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     snapshots: Mapped[list["TokenSnapshot"]] = relationship(back_populates="token")
 

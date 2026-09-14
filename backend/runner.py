@@ -328,13 +328,20 @@ def check_exits(session, ctx) -> None:
     carencia_horas = settings.get(session, "trailing_carencia_horas")
     agora = utcnow()
 
+    categoria_listado = settings.get(session, "listado_categoria_ativa")
+
     for position in abertas:
         token = session.query(Token).filter_by(id=position.token_id).one()
+
+        # Projeto listado joga outro jogo: segura ate o patamar, sem
+        # trailing/take/time-stop, e so depois protege. Ver ADR 029.
+        listado = categoria_listado and launchpad.eh_projeto_listado(session, token)
 
         # o motivo mais barato primeiro: sai de query local, sem rede.
         sairam = signal_engine.baleias_que_sairam(session, position)
         motivo = None
-        if vender_apos > 0 and len(sairam) >= vender_apos:
+        ignora_baleia = listado and settings.get(session, "listado_ignora_saida_de_baleia")
+        if vender_apos > 0 and len(sairam) >= vender_apos and not ignora_baleia:
             motivo = f"baleia(s) do sinal venderam: {', '.join('@' + h for h in sairam)}"
 
         if motivo is None and time_stop_horas > 0:
@@ -367,6 +374,21 @@ def check_exits(session, ctx) -> None:
 
         variacao = (price - position.avg_entry_price_usd) / position.avg_entry_price_usd
         horas_aberta = (agora - position.opened_at).total_seconds() / 3600
+
+        if motivo is None and listado:
+            # Regra da categoria: nada fecha antes do patamar. Depois dele, o
+            # recuo tolerado e contado em PONTOS do ganho (escolha explicita
+            # do usuario): pico em +1060% com 50 pontos fecha em +1010%.
+            patamar = settings.get(session, "listado_patamar_pct")
+            pontos = settings.get(session, "listado_trailing_pontos") / 100.0
+            ganho_pico = (pico - position.avg_entry_price_usd) / position.avg_entry_price_usd
+            if ganho_pico >= patamar and variacao <= ganho_pico - pontos:
+                motivo = (
+                    f"projeto listado: ganho recuou de +{ganho_pico:.0%} para {variacao:+.0%} "
+                    f"({pontos * 100:.0f} pontos abaixo do pico, patamar +{patamar:.0%})"
+                )
+            else:
+                continue  # segura: nem trailing, nem take-profit, nem time-stop
 
         if motivo is None:
             queda_do_pico = (price - pico) / pico if pico > 0 else 0.0

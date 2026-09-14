@@ -94,6 +94,21 @@ DEFINICOES: list[Definicao] = [
               "desde o início venderia num tropeço do caminho. O pico continua sendo medido "
               "durante a carência.", "Venda"),
 
+    # --- Categoria: projeto listado (CoinMarketCap) ---
+    Definicao("listado_categoria_ativa", "bool", True, "Categoria projeto listado",
+              "Token com rank de mercado / listado em exchange sai da lógica de curto prazo e passa "
+              "a ser segurado até o patamar abaixo. Desligado, ele segue as regras normais.", "Projeto listado"),
+    Definicao("listado_patamar_pct", "pct", 10.0, "Patamar para começar a proteger (%)",
+              "Até aqui a posição é segurada sem trailing, sem take-profit e sem time-stop. "
+              "1000 = +1000%.", "Projeto listado"),
+    Definicao("listado_trailing_pontos", "float", 50.0, "Recuo tolerado depois do patamar (pontos)",
+              "Depois do patamar, fecha quando o GANHO cair este tanto de PONTOS abaixo do pico. "
+              "Ex.: pico em +1060% com 50 pontos fecha em +1010%. Atenção: em preço isso é só "
+              "-4,3% nesse nível, e menos ainda quanto maior o ganho.", "Projeto listado"),
+    Definicao("listado_ignora_saida_de_baleia", "bool", True, "Ignorar a saída da baleia",
+              "Ligado: em projeto listado a tese é o projeto, não a baleia - a venda dela não fecha "
+              "a posição. Desligado: a saída da baleia vale como em qualquer outro trade.", "Projeto listado"),
+
     # --- Banca ---
     Definicao("banca_inicial_usd", "float", float(config.FICTITIOUS_STARTING_CASH_USD), "Banca inicial (US$)",
               "Valor usado quando a banca é zerada. Não altera o caixa atual sozinho.", "Banca"),

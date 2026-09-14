@@ -277,3 +277,46 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
     abertas = session.query(LaunchObservation).filter(LaunchObservation.encerrada.is_(False)).count()
     if registrados or atualizadas:
         log(f"  [observacao] {registrados} novos, {atualizadas} reamostrados, {abertas} em acompanhamento.")
+
+
+# --- Projeto listado -------------------------------------------------------
+
+
+def eh_projeto_listado(session: Session, token: Token, revalidar_horas: float = 24.0) -> bool:
+    """Token com rank de mercado e/ou listagem em exchange centralizada.
+
+    Serve de indicador de "projeto de verdade" em vez de memecoin recem-saida
+    da curva, e MUDA A ESTRATEGIA DE SAIDA daquele trade (ver ADR 029).
+
+    A distincao e limpa na Mobula: LINK tem rank 17 e 5 exchanges, SOL tem
+    rank 6, e o FLYBRAIN - memecoin de 4 dias - tem rank nulo e nenhuma
+    exchange.
+
+    **Ressalva honesta:** isto e a base agregada da Mobula, nao a CoinMarketCap
+    literalmente. Correlaciona fortemente (quem tem rank e CEX esta na CMC),
+    mas se um dia for preciso o veredito exato da CMC, ai sim entra a API
+    deles, que pede chave propria.
+
+    O resultado fica em cache no token e so e revalidado depois de
+    `revalidar_horas` - listagem muda de mes em mes, nao de minuto em minuto.
+    """
+    recente = (
+        token.listado_checado_em is not None
+        and (utcnow() - token.listado_checado_em).total_seconds() < revalidar_horas * 3600
+    )
+    if recente and token.projeto_listado is not None:
+        return bool(token.projeto_listado)
+
+    resumo = mobula.resumo_do_token(token.chain, token.contract_address)
+    if resumo is None:
+        # nao saber nao vira "sim": mantem o que havia e nao promove o token
+        return bool(token.projeto_listado)
+
+    rank = resumo.get("rank")
+    cexs = resumo.get("cexs") or 0
+    token.listado_rank = rank
+    token.listado_cexs = cexs
+    token.projeto_listado = bool(rank) or cexs > 0
+    token.listado_checado_em = utcnow()
+    session.commit()
+    return bool(token.projeto_listado)

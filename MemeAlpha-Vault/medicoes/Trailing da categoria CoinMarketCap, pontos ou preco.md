@@ -4,6 +4,11 @@ tags: [medicao]
 
 # Trailing da categoria CoinMarketCap: 50% de pontos, ou 50% de preço?
 
+> **RESPONDIDA em 14/09/2026: pontos** (Leitura A), com as consequências aritméticas abaixo
+> apresentadas antes da escolha. Implementada no [[../decisoes/ADR 029 - Categoria projeto listado, recuo contado em pontos]],
+> com patamar e pontos editáveis no dashboard. O resto da nota fica como registro do que foi
+> pesado — se a regra fechar posições cedo demais, é aqui que está a alternativa.
+
 **Pergunta em aberto, levantada em 14/09/2026.** A regra pedida para token listado na CoinMarketCap
 é: segura até **+1000%**, e a partir daí um **trailing de 50%**. O exemplo dado foi:
 

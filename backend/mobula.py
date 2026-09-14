@@ -180,6 +180,8 @@ def resumo_do_token(chain: str, address: str) -> dict | None:
         "holders": d.get("holdersCount"),
         "top10_pct": d.get("top10HoldingsPercentage"),
         "security_score": d.get("securityScore"),
+        "rank": d.get("rank"),
+        "cexs": len(d.get("cexs") or []),
         # nascimento e origem
         "criado_em": d.get("createdAt"),
         "bonded_em": d.get("bondedAt"),

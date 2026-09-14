@@ -22,6 +22,10 @@ _ADDED_COLUMNS = {
         "launched_at": "DATETIME",
         "launch_factory": "VARCHAR(64)",
         "launch_factory_name": "VARCHAR(128)",
+        "projeto_listado": "BOOLEAN",
+        "listado_rank": "INTEGER",
+        "listado_cexs": "INTEGER",
+        "listado_checado_em": "DATETIME",
     },
 }
 
