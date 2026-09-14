@@ -312,9 +312,20 @@ def processar_sinais(session, ctx) -> None:
 
 
 def check_exits(session, ctx) -> None:
-    """Saida principal: as baleias que originaram a posicao comecarem a sair.
-    Take-profit, stop-loss e time-stop existem como travas configuraveis -
-    por padrao so o take-profit esta ligado (ADR 025)."""
+    """Saida das posicoes, em DOIS REGIMES que nao se misturam:
+
+    - **Token comum** (o normal): manda o grupo "Venda" da configuracao -
+      saida pela baleia, trailing com carencia, take-profit, stop-loss e
+      time-stop.
+    - **Projeto listado** (tem rank de mercado / esta em exchange): manda o
+      grupo "Projeto listado". Nada do grupo "Venda" se aplica - nem
+      take-profit, nem stop-loss, nem trailing, nem time-stop. So o patamar
+      e o recuo em pontos, mais a saida da baleia se
+      `listado_ignora_saida_de_baleia` estiver desligado. Ver ADR 029.
+
+    Hoje existe uma categoria de trade so (`simulation.CATEGORIA`), entao
+    "token comum" e tudo que nao for projeto listado.
+    """
     abertas = session.query(Position).filter(Position.closed_at.is_(None)).all()
     if not abertas:
         return
@@ -344,7 +355,9 @@ def check_exits(session, ctx) -> None:
         if vender_apos > 0 and len(sairam) >= vender_apos and not ignora_baleia:
             motivo = f"baleia(s) do sinal venderam: {', '.join('@' + h for h in sairam)}"
 
-        if motivo is None and time_stop_horas > 0:
+        # o time-stop e regra do token comum: projeto listado nao fecha por
+        # tempo, que e o ponto da categoria ("nao e pra ficar poucas horas").
+        if motivo is None and time_stop_horas > 0 and not listado:
             if (agora - position.opened_at).total_seconds() > time_stop_horas * 3600:
                 motivo = f"time-stop ({time_stop_horas:g}h)"
 

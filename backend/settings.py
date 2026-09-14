@@ -83,26 +83,30 @@ DEFINICOES: list[Definicao] = [
 
     # --- Saida ---
     Definicao("vender_apos_n_vendas", "int", 1, "Vender após N baleias venderem",
-              "Quantas das baleias que originaram a posição precisam vender para o bot sair. 1 = sai com a primeira.", "Venda"),
+              "Quantas das baleias que originaram a posição precisam vender para o bot sair. "
+              "1 = sai com a primeira. Vale também para projeto listado, a menos que o grupo "
+              "'Projeto listado' esteja mandando ignorar a baleia.", "Venda (token comum)"),
     Definicao("take_profit_pct", "pct", 30.0, "Take-profit (%)",
-              "Realiza o lucro neste patamar. 3000 = +3000%. 0 desliga.", "Venda"),
+              "Realiza o lucro neste patamar. 3000 = +3000%. 0 desliga.", "Venda (token comum)"),
     Definicao("stop_loss_pct", "pct", 0.0, "Stop-loss (%)",
-              "Perda máxima antes de sair. 0 = desligado (é o padrão desta estratégia).", "Venda"),
+              "Perda máxima antes de sair. 0 = desligado (é o padrão desta estratégia).", "Venda (token comum)"),
     Definicao("time_stop_horas", "float", 0.0, "Time-stop (horas)",
-              "Fecha a posição depois deste tempo, independente de preço. 0 = desligado.", "Venda"),
+              "Fecha a posição depois deste tempo, independente de preço. 0 = desligado. NÃO se aplica a projeto listado.", "Venda (token comum)"),
     Definicao("trailing_stop_pct", "pct", 0.30, "Trailing stop (%)",
               "Vende se o preço cair esta % abaixo do MAIOR preço visto desde a entrada. É o que "
-              "deixa o ganhador correr sem devolver tudo. 0 = desligado.", "Venda"),
+              "deixa o ganhador correr sem devolver tudo. 0 = desligado.", "Venda (token comum)"),
     Definicao("trailing_carencia_horas", "float", 7.0, "Carência do trailing (horas)",
               "Tempo mínimo de permanência antes do trailing poder vender. Existe porque a subida "
               "vem com solavancos: no FLYBRAIN o topo foi só na 7,3ª hora, e um trailing ativo "
               "desde o início venderia num tropeço do caminho. O pico continua sendo medido "
-              "durante a carência.", "Venda"),
+              "durante a carência.", "Venda (token comum)"),
 
     # --- Categoria: projeto listado (CoinMarketCap) ---
     Definicao("listado_categoria_ativa", "bool", True, "Categoria projeto listado",
               "Token com rank de mercado / listado em exchange sai da lógica de curto prazo e passa "
-              "a ser segurado até o patamar abaixo. Desligado, ele segue as regras normais.", "Projeto listado"),
+              "a ser segurado até o patamar abaixo. ENQUANTO LIGADO, nenhuma regra do grupo "
+              "'Venda (token comum)' vale para esses tokens - nem take-profit, nem stop-loss, nem "
+              "trailing, nem time-stop. Desligado, eles voltam a seguir as regras normais.", "Projeto listado"),
     Definicao("listado_patamar_pct", "pct", 10.0, "Patamar para começar a proteger (%)",
               "Até aqui a posição é segurada sem trailing, sem take-profit e sem time-stop. "
               "1000 = +1000%.", "Projeto listado"),
