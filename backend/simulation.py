@@ -166,6 +166,9 @@ def execute_simulated_buy(
             avg_entry_price_usd=fill_price,
             opened_at=now,
             signal_wallet_ids=signal_wallet_ids or [],
+            # o pico comeca no proprio preco de entrada: antes de subir, o
+            # trailing mede a queda a partir de onde se comprou.
+            peak_price_usd=fill_price,
         )
         session.add(position)
     else:

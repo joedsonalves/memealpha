@@ -41,6 +41,12 @@ _UA = (
 )
 
 
+_PERIODO_MS = {
+    "1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
+    "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000,
+}
+
+
 class SemChave(RuntimeError):
     pass
 
@@ -112,6 +118,13 @@ def ohlcv(
     }
     if desde_ms is not None:
         params["from"] = desde_ms
+        # `from` SOZINHO e ignorado pela API - ela devolve os candles mais
+        # recentes como se nada tivesse sido pedido, o que faz um estudo "desde
+        # o lancamento" medir silenciosamente a janela errada. So com `to`
+        # junto a janela e respeitada. Fecha automaticamente se quem chamou
+        # nao passou.
+        if ate_ms is None:
+            ate_ms = desde_ms + quantidade * _PERIODO_MS.get(period, 3_600_000)
     if ate_ms is not None:
         params["to"] = ate_ms
 

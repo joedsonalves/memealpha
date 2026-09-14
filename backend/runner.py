@@ -24,6 +24,7 @@ from . import (
     config,
     config_versioning,
     fomo_client,
+    launchpad,
     scam_gate,
     session_login,
     settings,
@@ -223,6 +224,19 @@ def try_execute_buy(session, ctx, token: Token, motivo: str, wallet_ids: list[in
         _log(f"  {token.symbol or token.contract_address[:10]} ja tem posicao aberta, ignorando.")
         return "decidido"
 
+    # Idade do token: o bot chegava 15-40h depois do lancamento, quando o topo
+    # ja tinha passado (FLYBRAIN: pico na 7,3a hora). Entrar velho e a causa
+    # medida do resultado ruim, nao azar.
+    idade_maxima = settings.get(session, "idade_maxima_token_horas")
+    if idade_maxima > 0:
+        idade = launchpad.idade_em_horas(session, token)
+        if idade is None:
+            _log(f"  {token.symbol or token.contract_address[:10]}: idade desconhecida - nao compro com o filtro ligado.")
+            return "adiar"
+        if idade > idade_maxima:
+            _log(f"  {token.symbol or token.contract_address[:10]}: {idade:.1f}h de vida (maximo {idade_maxima:g}h) - tarde demais.")
+            return "decidido"
+
     try:
         snapshot = fetch_and_record_snapshot(session, ctx, token)
     except Exception as e:
@@ -310,6 +324,8 @@ def check_exits(session, ctx) -> None:
     take = settings.get(session, "take_profit_pct")
     stop = settings.get(session, "stop_loss_pct")
     time_stop_horas = settings.get(session, "time_stop_horas")
+    trailing = settings.get(session, "trailing_stop_pct")
+    carencia_horas = settings.get(session, "trailing_carencia_horas")
     agora = utcnow()
 
     for position in abertas:
@@ -325,7 +341,10 @@ def check_exits(session, ctx) -> None:
             if (agora - position.opened_at).total_seconds() > time_stop_horas * 3600:
                 motivo = f"time-stop ({time_stop_horas:g}h)"
 
-        precisa_de_preco = motivo is not None or take > 0 or stop < 0
+        # com trailing ligado o preco e sempre necessario: o pico precisa ser
+        # acompanhado mesmo durante a carencia, senao quando ela terminar o
+        # trailing comeca a medir de um pico que ninguem viu.
+        precisa_de_preco = motivo is not None or take > 0 or stop < 0 or trailing > 0
         if not precisa_de_preco:
             continue
 
@@ -339,9 +358,24 @@ def check_exits(session, ctx) -> None:
         if not price:
             continue
 
+        # o pico sobe durante a carencia tambem - ele so nao PODE VENDER ainda
+        pico_anterior = position.peak_price_usd or position.avg_entry_price_usd
+        if price > pico_anterior:
+            position.peak_price_usd = price
+            session.commit()
+        pico = position.peak_price_usd or position.avg_entry_price_usd
+
         variacao = (price - position.avg_entry_price_usd) / position.avg_entry_price_usd
+        horas_aberta = (agora - position.opened_at).total_seconds() / 3600
+
         if motivo is None:
-            if take > 0 and variacao >= take:
+            queda_do_pico = (price - pico) / pico if pico > 0 else 0.0
+            if trailing > 0 and horas_aberta >= carencia_horas and queda_do_pico <= -trailing:
+                motivo = (
+                    f"trailing stop ({queda_do_pico:.1%} do pico de ${pico:.8f}, "
+                    f"limite {-trailing:.0%}, {horas_aberta:.1f}h aberta)"
+                )
+            elif take > 0 and variacao >= take:
                 motivo = f"take-profit ({variacao:.1%} >= {take:.0%})"
             elif stop < 0 and variacao <= stop:
                 motivo = f"stop-loss ({variacao:.1%} <= {stop:.0%})"

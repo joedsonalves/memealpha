@@ -47,6 +47,12 @@ DEFINICOES: list[Definicao] = [
     Definicao("exigir_baleia_ainda_dentro", "bool", True, "Exigir que a baleia ainda esteja dentro",
               "Só conta a baleia se a última ação dela NAQUELE token for uma compra. Sem isto o bot "
               "entra atrás de quem já começou a vender.", "Compra"),
+    Definicao("idade_maxima_token_horas", "float", 0.0, "Idade máxima do token (horas)",
+              "Não compra token mais velho que isto. Vem DESLIGADO (0) de propósito: medido em "
+              "13/09, nenhum dos 20 tokens que as baleias do top 50 compraram em 48h tinha menos "
+              "de 7 dias, e a mediana era 44 dias. As baleias deste leaderboard não operam "
+              "lançamento - ligar este filtro pararia o bot. Só faz sentido se a estratégia mudar "
+              "para caçar token novo. Idade desconhecida bloqueia a compra quando ligado.", "Compra"),
     Definicao("max_posicoes_abertas", "int", 20, "Máximo de posições abertas",
               "Trava de risco: 0 desliga o limite. Impede a banca inteira virar 50 posições minúsculas.", "Compra"),
 
@@ -79,6 +85,14 @@ DEFINICOES: list[Definicao] = [
               "Perda máxima antes de sair. 0 = desligado (é o padrão desta estratégia).", "Venda"),
     Definicao("time_stop_horas", "float", 0.0, "Time-stop (horas)",
               "Fecha a posição depois deste tempo, independente de preço. 0 = desligado.", "Venda"),
+    Definicao("trailing_stop_pct", "pct", 0.30, "Trailing stop (%)",
+              "Vende se o preço cair esta % abaixo do MAIOR preço visto desde a entrada. É o que "
+              "deixa o ganhador correr sem devolver tudo. 0 = desligado.", "Venda"),
+    Definicao("trailing_carencia_horas", "float", 7.0, "Carência do trailing (horas)",
+              "Tempo mínimo de permanência antes do trailing poder vender. Existe porque a subida "
+              "vem com solavancos: no FLYBRAIN o topo foi só na 7,3ª hora, e um trailing ativo "
+              "desde o início venderia num tropeço do caminho. O pico continua sendo medido "
+              "durante a carência.", "Venda"),
 
     # --- Banca ---
     Definicao("banca_inicial_usd", "float", float(config.FICTITIOUS_STARTING_CASH_USD), "Banca inicial (US$)",

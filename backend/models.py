@@ -146,6 +146,10 @@ class Position(Base):
     # ids das carteiras que dispararam a entrada. A saida principal depende
     # disto: vende quando uma DELAS vender (nao qualquer carteira do site).
     signal_wallet_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Maior preco visto DESDE A ENTRADA - base do trailing stop. Guardado na
+    # posicao (e nao recalculado dos snapshots) porque o trailing precisa do
+    # pico que o bot realmente observou, no ritmo em que ele observa.
+    peak_price_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("token_id", "category", "portfolio", name="uq_open_position_per_category_portfolio"),
