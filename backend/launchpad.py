@@ -40,6 +40,62 @@ FABRICAS_ROBINHOOD = {
 }
 
 
+# networkId como o fomo.family usa na API propria (visto no trafego da pagina)
+REDE_POR_NETWORK_ID = {
+    4663: "robinhood",
+    1399811149: "solana",
+    56: "bnb",
+    1: "ethereum",
+    8453: "base",
+}
+
+
+def tokens_em_alta(ctx) -> list[tuple[str, str, str]]:
+    """[(chain, endereco, simbolo)] da lista curada pelo proprio fomo.family.
+
+    A home chama `prod-api.fomo.family/proxy/trendingTokens` sozinha ao
+    carregar, entao basta escutar a resposta - sem requisicao extra e sem
+    lidar com o token de autenticacao, que a sessao do navegador ja carrega.
+
+    Por que isso importa: a lista curada e a comparacao direta com a mangueira
+    bruta dos logs da fabrica. Medido nas primeiras horas, na mangueira 0,7%
+    dos lancamentos fizeram 1,5x; na amostra curada, 31% - se a curadoria vale
+    isso, ela e um criterio melhor que qualquer limiar inventado. Amostras
+    pequenas dos dois lados ainda; e o que esta sendo medido.
+    """
+    capturado: list[dict] = []
+
+    def ao_responder(resposta):
+        if "trendingTokens" not in resposta.url or capturado:
+            return
+        try:
+            corpo = resposta.json()
+        except Exception:
+            return
+        itens = (corpo or {}).get("responseObject")
+        if isinstance(itens, list):
+            capturado.extend(itens)
+
+    page = ctx.new_page()
+    try:
+        page.on("response", ao_responder)
+        page.goto(f"{config.FOMO_BASE_URL}/", wait_until="networkidle", timeout=30000)
+        page.wait_for_timeout(3000)
+    except Exception:
+        return []
+    finally:
+        page.close()
+
+    saida = []
+    for item in capturado:
+        token = (item or {}).get("token") or {}
+        endereco = token.get("address")
+        chain = REDE_POR_NETWORK_ID.get(token.get("networkId"))
+        if endereco and chain:
+            saida.append((chain, str(endereco).lower(), token.get("symbol")))
+    return saida
+
+
 def _para_naive_utc(texto: str | None) -> datetime | None:
     if not texto:
         return None
@@ -121,7 +177,7 @@ def _taxa_efetiva_pct(d: dict) -> float | None:
     return None
 
 
-def observar_lancamento(session: Session, token: Token) -> "LaunchObservation | None":
+def observar_lancamento(session: Session, token: Token, fonte: str = "fabrica") -> "LaunchObservation | None":
     """Cria a observacao de um token, com o retrato comportamental do inicio.
 
     Nao compra nada, nunca. Devolve None se a Mobula ainda nao conhece o token
@@ -139,15 +195,19 @@ def observar_lancamento(session: Session, token: Token) -> "LaunchObservation | 
 
     nascimento = _para_naive_utc(d.get("createdAt"))
     agora = utcnow()
-    fonte = d.get("sourceMetadata") or {}
+    # nome diferente de `fonte` de proposito: aquele e o parametro que diz se
+    # o token veio da mangueira ou da lista curada; este e o metadata do
+    # launchpad que a Mobula devolve. Ja se atropelaram uma vez.
+    metadata_launchpad = d.get("sourceMetadata") or {}
     preco = d.get("priceUSD")
 
     obs = LaunchObservation(
         token_id=token.id,
+        fonte=fonte,
         descoberto_em=agora,
         launched_at=nascimento,
         idade_na_descoberta_h=((agora - nascimento).total_seconds() / 3600) if nascimento else None,
-        launchpad=fonte.get("name") or d.get("source"),
+        launchpad=metadata_launchpad.get("name") or d.get("source"),
         bundlers_count=d.get("bundlersCount"),
         bundlers_pct=d.get("bundlersHoldingsPercentage"),
         insiders_count=d.get("insidersCount"),
@@ -278,10 +338,19 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
     if not settings.get(session, "observar_lancamentos"):
         return
 
+    # (fonte, chain, endereco, simbolo) - a fonte e o que permite comparar
+    # depois "mangueira bruta" contra "lista curada" na MESMA rede.
     frescos = []
-    # 1) aba Bonding do fomo.family - traz sobretudo Solana (pump.fun)
+
+    # 1) lista curada pelo proprio fomo.family (cobre 5 redes, metade e Robinhood)
     try:
-        frescos.extend(tokens_em_bonding(ctx))
+        frescos.extend(("curada", c, a, s_) for c, a, s_ in tokens_em_alta(ctx))
+    except Exception as exc:
+        log(f"  [observacao] lista curada indisponivel: {exc}")
+
+    # 2) aba Bonding - tokens ainda na curva, sobretudo Solana
+    try:
+        frescos.extend(("curada", c, a, s_) for c, a, s_ in tokens_em_bonding(ctx))
     except Exception as exc:
         log(f"  [observacao] aba Bonding indisponivel: {exc}")
 
@@ -294,7 +363,7 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
         try:
             for fabrica in list(FABRICAS_ROBINHOOD)[:2]:  # as duas da Pons V2
                 for endereco in lancamentos_da_fabrica(explorer, fabrica, maximo=10):
-                    frescos.append(("robinhood", endereco, None))
+                    frescos.append(("fabrica", "robinhood", endereco, None))
         finally:
             explorer.close()
     except Exception as exc:
@@ -302,7 +371,7 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
 
     teto_novos = settings.get(session, "observacao_novos_por_ciclo")
     registrados = 0
-    for chain, address, simbolo in frescos:
+    for fonte, chain, address, simbolo in frescos:
         if registrados >= teto_novos:
             break
         token = (
@@ -315,14 +384,14 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
         if session.query(LaunchObservation).filter_by(token_id=token.id).one_or_none():
             continue
         try:
-            obs = observar_lancamento(session, token)
+            obs = observar_lancamento(session, token, fonte=fonte)
         except Exception:
             continue
         if obs is not None:
             registrados += 1
             idade = f"{obs.idade_na_descoberta_h:.1f}h" if obs.idade_na_descoberta_h is not None else "?"
             log(
-                f"  [observacao] {simbolo or address[:10]} ({chain}) idade={idade} "
+                f"  [observacao] [{fonte}] {simbolo or address[:10]} ({chain}) idade={idade} "
                 f"bundlers={obs.bundlers_pct if obs.bundlers_pct is None else round(obs.bundlers_pct)}% "
                 f"taxa={obs.taxa_efetiva_pct if obs.taxa_efetiva_pct is None else round(obs.taxa_efetiva_pct, 2)}%"
             )

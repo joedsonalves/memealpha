@@ -362,6 +362,11 @@ class LaunchObservation(Base):
     launched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     idade_na_descoberta_h: Mapped[float | None] = mapped_column(Float, nullable=True)
     launchpad: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # DE ONDE veio o token: "fabrica" = mangueira bruta dos logs do launchpad,
+    # "curada" = lista que o proprio fomo.family monta. Medido: na mangueira
+    # 0,7% fizeram 1,5x; na lista curada, 31% (n=16). Se a curadoria do site
+    # vale isso, entender o filtro dela vale mais que inventar limiar.
+    fonte: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
 
     # retrato comportamental do nascimento
     bundlers_count: Mapped[int | None] = mapped_column(Integer, nullable=True)

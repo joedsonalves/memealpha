@@ -19,7 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.db import get_session, init_db  # noqa: E402
-from backend.models import LaunchObservation, Token  # noqa: E402
+from backend.models import LaunchObservation, Token, utcnow  # noqa: E402
 
 # Preferir SEMPRE o segundo retrato: no nascimento as metricas nao existem
 # (3 holders, top10 de 100%, bundlers zerado em 89% dos casos medidos).
@@ -65,6 +65,8 @@ def _fmt(v):
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--subiu", type=float, default=2.0, help="múltiplo que conta como 'subiu' (default 2 = dobrou)")
+    parser.add_argument("--min-horas", type=float, default=2.0,
+                        help="idade mínima da observação para entrar na comparação (default 2h)")
     args = parser.parse_args()
 
     init_db()
@@ -117,6 +119,39 @@ def main() -> None:
         for alvo in (1.5, 2, 3, 5, 10):
             n = sum(1 for m in mults if m >= alvo)
             print(f"    {alvo:>4.1f}x: {n:>4} de {len(mults)} ({n / len(mults) * 100:>4.1f}%)")
+
+        # A comparacao que mais importa: mangueira bruta contra lista curada,
+        # controlando a rede - senao o efeito da curadoria se confunde com o
+        # efeito da chain.
+        print("\n=== Fonte x resultado (a curadoria do site vale alguma coisa?) ===")
+        # Observacao recem-criada esta em 1,00x porque nao deu tempo, nao porque
+        # o token e ruim. Sem este corte a comparacao mente - aconteceu aqui: a
+        # lista curada da Robinhood apareceu com 0% tendo 2,4 minutos de vida.
+        maduras = [(o, t) for o, t in uteis
+                   if (utcnow() - o.descoberto_em).total_seconds() / 3600 >= args.min_horas]
+        crus = len(uteis) - len(maduras)
+        if crus:
+            print(f"  ({crus} observações com menos de {args.min_horas:g}h ficaram de fora - "
+                  f"ainda não deu tempo de se mover)")
+
+        por_fonte_rede = {}
+        for o, t in maduras:
+            por_fonte_rede.setdefault((o.fonte or "?", t.chain), []).append(o._mult)
+        print(f"  {'fonte':<9} {'rede':<11} {'n':>5} {'mediana':>9} {'>=1.5x':>9} {'>=2x':>8} {'max':>8}")
+        print("  " + "-" * 62)
+        for (fonte, chain), ms in sorted(por_fonte_rede.items(), key=lambda kv: -len(kv[1])):
+            ms = sorted(ms)
+            a15 = sum(1 for m in ms if m >= 1.5)
+            a20 = sum(1 for m in ms if m >= 2)
+            print(
+                f"  {fonte:<9} {chain:<11} {len(ms):>5} {statistics.median(ms):>8.2f}x "
+                f"{a15 / len(ms) * 100:>8.1f}% {a20 / len(ms) * 100:>7.1f}% {ms[-1]:>7.2f}x"
+            )
+        mesma_rede = {k: v for k, v in por_fonte_rede.items() if k[1] == "robinhood"}
+        if len(mesma_rede) >= 2 and all(len(v) >= 5 for v in mesma_rede.values()):
+            print("  (as linhas de robinhood isolam o efeito da curadoria: mesma rede, fontes diferentes)")
+        else:
+            print("  (ainda sem as duas fontes na mesma rede com amostra suficiente para isolar a curadoria)")
 
         subiram = [o for o, _ in uteis if o._mult >= args.subiu]
         morreram = [o for o, _ in uteis if o._mult < args.subiu]

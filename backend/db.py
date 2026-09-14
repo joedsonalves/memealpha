@@ -24,6 +24,7 @@ _ADDED_COLUMNS = {
     },
     "trades": {"gas_usd": "FLOAT"},
     "launch_observations": {
+        "fonte": "VARCHAR(16)",
         "metricas_maduras": "JSON",
         "metricas_maduras_em": "DATETIME",
         "pico_mult": "FLOAT",
