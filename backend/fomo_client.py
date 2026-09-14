@@ -9,7 +9,7 @@ funciona e headful com a janela fora da tela - ver ADR 010.
 import re
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .models import utcnow
 
@@ -208,7 +208,16 @@ def get_leaderboard(ctx: BrowserContext, limit: int = 150) -> list[dict]:
 # (nao persiste entre execucoes do runner). Evita buscar de novo um simbolo
 # ja visto noutra carteira no mesmo ciclo - varios wallets costumam ter
 # comprado o mesmo token em alta.
-_symbol_search_cache: dict[str, tuple[str, str] | None] = {}
+# Cache de simbolo -> contrato. ACERTO fica pra sempre (contrato nao muda);
+# FALHA expira, e essa distincao e o ponto: cachear "nao achei" pra sempre
+# transformava um mau momento da busca num apagao permanente. Aconteceu: o
+# runner subiu, a busca falhou por alguns minutos, e TODO simbolo ficou
+# marcado como irresolvivel - a taxa de resolucao caiu de 30% pra 0% e o bot
+# passou 18 ciclos sem gerar sinal nenhum, vendo as baleias comprarem sem
+# conseguir dizer o que elas compraram.
+_FALHA_EXPIRA_SEGUNDOS = 900  # 15 min ate tentar de novo
+_symbol_search_cache: dict[str, tuple[str, str]] = {}
+_symbol_search_falhas: dict[str, float] = {}
 
 
 # Ler os links de token um a um custa um round-trip de CDP POR ATRIBUTO, e a
@@ -249,6 +258,9 @@ def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
     key = symbol.upper()
     if key in _symbol_search_cache:
         return _symbol_search_cache[key]
+    falhou_em = _symbol_search_falhas.get(key)
+    if falhou_em is not None and time.monotonic() - falhou_em < _FALHA_EXPIRA_SEGUNDOS:
+        return None  # falhou ha pouco; tenta de novo depois, nao pra sempre
 
     result = None
     try:
@@ -281,7 +293,11 @@ def _search_token_on_page(page: Page, symbol: str) -> tuple[str, str] | None:
     except Exception:
         result = None
 
-    _symbol_search_cache[key] = result
+    if result is None:
+        _symbol_search_falhas[key] = time.monotonic()
+    else:
+        _symbol_search_cache[key] = result
+        _symbol_search_falhas.pop(key, None)
     return result
 
 
@@ -426,3 +442,118 @@ def get_token_snapshot(ctx: BrowserContext, chain: str, contract_address: str) -
         return result
     finally:
         page.close()
+
+
+# --- Swaps pela API do proprio site ----------------------------------------
+# A pagina de perfil chama `/v2/users/{id}/swaps`, que devolve o que a raspagem
+# de tela NUNCA teve:
+#
+#   createdAt        -> o HORARIO REAL do trade (nao "quando eu li o perfil")
+#   in/outTokenAddress + networkId -> o contrato, sem busca por ticker
+#   humanUsdAmountIn/Out           -> o valor exato, sem parsear texto
+#   id               -> dedupe perfeito, sem colapsar trades identicos
+#
+# Isso resolve de uma vez tres limitacoes documentadas: o timestamp falso, a
+# resolucao de simbolo que acertava ~30%, e a deduplicacao que fundia duas
+# ordens iguais numa so.
+
+REDE_POR_NETWORK_ID = {
+    4663: "robinhood",
+    1399811149: "solana",
+    56: "bnb",
+    1: "ethereum",
+    8453: "base",
+}
+
+# Moedas de cotacao: o LADO OPOSTO a elas e o token que interessa. Endereco
+# desconhecido dos dois lados = swap token-para-token, que o bot ignora em vez
+# de chutar qual e a ponta relevante.
+COTACOES = {
+    "epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v",  # USDC (solana)
+    "es9vmfrzacermjfrf4h2fyd4kconky11mcce8benwnyb",  # USDT (solana)
+    "so11111111111111111111111111111111111111112",  # SOL
+    "0x5fc5360d0400a0fd4f2af552add042d716f1d168",  # USDG (robinhood)
+    "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",  # WETH
+    "0x55d398326f99059ff775485246999027b3197955",  # USDT (bsc)
+    "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",  # USDC (base)
+}
+
+
+def _swap_para_acao(swap: dict) -> dict | None:
+    """Um swap da API vira {chain, contract_address, action, size_usd, ts, id}.
+
+    None quando nenhum dos lados e moeda de cotacao conhecida - preferimos
+    perder o swap a inventar de que lado esta a memecoin.
+    """
+    entrada = (swap.get("inTokenAddress") or "").lower()
+    saida = (swap.get("outTokenAddress") or "").lower()
+
+    if saida in COTACOES and entrada not in COTACOES:
+        # deu token, recebeu cotacao = VENDA
+        acao, endereco, rede = "sell", entrada, swap.get("inNetworkId")
+        valor = swap.get("humanUsdAmountOut")
+    elif entrada in COTACOES and saida not in COTACOES:
+        acao, endereco, rede = "buy", saida, swap.get("outNetworkId")
+        valor = swap.get("humanUsdAmountIn")
+    else:
+        return None
+
+    chain = REDE_POR_NETWORK_ID.get(rede)
+    if not chain or not endereco:
+        return None
+
+    criado = swap.get("createdAt")
+    try:
+        ts = datetime.fromisoformat(str(criado).replace("Z", "+00:00")).astimezone(timezone.utc).replace(tzinfo=None)
+    except (TypeError, ValueError):
+        return None
+
+    return {
+        "chain": chain,
+        "contract_address": endereco,
+        "action": acao,
+        "size_usd_estimate": valor,
+        "ts_observed": ts,
+        "swap_id": swap.get("id"),
+    }
+
+
+def get_wallet_swaps_api(ctx: BrowserContext, handle: str) -> list[dict] | None:
+    """Swaps da carteira pela API do site. None se a resposta nao vier -
+    quem chama cai na raspagem de tela como plano B."""
+    capturado: dict = {}
+
+    def ao_responder(resposta):
+        if "/swaps" in resposta.url and "dados" not in capturado:
+            try:
+                capturado["dados"] = resposta.json()
+            except Exception:
+                pass
+
+    page = ctx.new_page()
+    try:
+        page.on("response", ao_responder)
+        page.goto(f"{config.FOMO_BASE_URL}/profile/{handle}", wait_until="networkidle", timeout=30000)
+        page.wait_for_timeout(2500)
+        corpo = page.inner_text("body")
+    except Exception:
+        return None
+    finally:
+        page.close()
+
+    bruto = ((capturado.get("dados") or {}).get("responseObject") or {}).get("swaps")
+    if not isinstance(bruto, list):
+        return None
+
+    acoes = [a for a in (_swap_para_acao(s) for s in bruto) if a is not None]
+
+    seguidores = None
+    m = re.search(r"([\d,]+)\s*\n?Followers", corpo)
+    if m:
+        seguidores = int(m.group(1).replace(",", ""))
+    trades = None
+    m = re.search(r"([\d.,]+[KMB]?)\s*trades", corpo)
+    if m:
+        trades = _parse_compact_number(m.group(1))
+
+    return [{"followers_count": seguidores, "trades_count": trades, "swaps": acoes}][0]

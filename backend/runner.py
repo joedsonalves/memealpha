@@ -16,7 +16,7 @@ import argparse
 import os
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import (
     alerts,
@@ -140,11 +140,23 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
 
     _log(f"Atualizando perfil de {len(handles)} carteiras do top {top_n} (de {len(pendentes)} vencidas)...")
     for handle in handles:
+        # A API do proprio site da contrato, horario REAL do trade e valor
+        # exato - a raspagem de tela dava so o simbolo, resolvia ~30% dele e
+        # carimbava "quando eu li" como se fosse "quando ela comprou". A
+        # raspagem fica como plano B, se a API nao responder.
+        profile = None
+        via_api = False
         try:
-            profile = fomo_client.get_wallet_profile(ctx, handle)
-        except Exception as e:
-            _log(f"  falhou perfil @{handle}: {e}")
-            continue
+            profile = fomo_client.get_wallet_swaps_api(ctx, handle)
+            via_api = profile is not None
+        except Exception:
+            profile = None
+        if profile is None:
+            try:
+                profile = fomo_client.get_wallet_profile(ctx, handle)
+            except Exception as e:
+                _log(f"  falhou perfil @{handle}: {e}")
+                continue
 
         wallet = session.query(Wallet).filter_by(handle=handle).one()
         wallet.followers_count = profile["followers_count"]
@@ -154,7 +166,13 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
 
         novos = 0
         for swap in profile["swaps"]:
-            dedupe_key = f"{handle}:{swap['dedupe_key']}"
+            # id do swap vindo da API = dedupe perfeito. A chave antiga
+            # (carteira+simbolo+acao+valor) fundia duas ordens identicas numa
+            # so, limitacao documentada em varios ADRs.
+            if swap.get("swap_id"):
+                dedupe_key = f"swap:{swap['swap_id']}"
+            else:
+                dedupe_key = f"{handle}:{swap['dedupe_key']}"
             exists = session.query(WalletAction).filter_by(dedupe_key=dedupe_key).one_or_none()
             if exists is not None:
                 continue
@@ -163,7 +181,7 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
             resolved = False
             if swap["chain"] and swap["contract_address"]:
                 token = get_or_create_token(
-                    session, swap["chain"], swap["contract_address"], symbol=swap["symbol_raw"]
+                    session, swap["chain"], swap["contract_address"], symbol=swap.get("symbol_raw")
                 )
                 token_id = token.id
                 resolved = True
@@ -172,7 +190,7 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
                 WalletAction(
                     wallet_id=wallet.id,
                     token_id=token_id,
-                    symbol_raw=swap["symbol_raw"],
+                    symbol_raw=swap.get("symbol_raw"),
                     action=swap["action"],
                     ts_observed=swap["ts_observed"],
                     size_usd_estimate=swap["size_usd_estimate"],
@@ -183,9 +201,60 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
             novos += 1
         session.commit()
         if novos:
-            _log(f"  @{handle} (#{wallet.leaderboard_rank}): {novos} swaps novos.")
+            _log(f"  @{handle} (#{wallet.leaderboard_rank}): {novos} swaps novos{'' if via_api else ' (via tela)'}.")
 
     return len(leaderboard)
+
+
+def reresolver_acoes(session, ctx, maximo: int = 40) -> int:
+    """Tenta de novo descobrir o contrato de acoes que ficaram sem resolver.
+
+    A resolucao so acontecia na insercao, e a deduplicacao impede reinserir a
+    mesma linha - entao acao que nasceu sem contrato ficava cega PARA SEMPRE,
+    mesmo com o simbolo perfeitamente resolvivel depois. Foi o que aconteceu
+    quando o cache de simbolo envenenou: 44 compras de baleia na janela, zero
+    utilizaveis, 18 ciclos sem sinal nenhum.
+
+    So mexe no que ainda pode virar sinal (dentro da janela configurada) -
+    ressuscitar acao de dias atras nao serve pra nada.
+    """
+    janela = settings.get(session, "janela_sinal_horas")
+    desde = utcnow() - timedelta(hours=max(janela, 2.0))
+
+    pendentes = (
+        session.query(WalletAction)
+        .filter(WalletAction.resolved.is_(False))
+        .filter(WalletAction.token_id.is_(None))
+        .filter(WalletAction.ts_observed >= desde)
+        .order_by(WalletAction.ts_observed.desc())
+        .limit(maximo)
+        .all()
+    )
+    if not pendentes:
+        return 0
+
+    # um simbolo aparece em varias acoes; resolve uma vez e aplica em todas
+    por_simbolo: dict[str, list] = {}
+    for acao in pendentes:
+        if acao.symbol_raw:
+            por_simbolo.setdefault(acao.symbol_raw, []).append(acao)
+
+    recuperadas = 0
+    for simbolo, acoes in por_simbolo.items():
+        resolvido = fomo_client.search_token_by_name(ctx, simbolo)
+        if not resolvido:
+            continue
+        chain, endereco = resolvido
+        token = get_or_create_token(session, chain, endereco, symbol=simbolo)
+        for acao in acoes:
+            acao.token_id = token.id
+            acao.resolved = True
+            recuperadas += 1
+        session.commit()
+
+    if recuperadas:
+        _log(f"  repescagem: {recuperadas} acoes de baleia ganharam contrato ({len(por_simbolo)} simbolos tentados).")
+    return recuperadas
 
 
 def try_execute_buy(session, ctx, token: Token, motivo: str, wallet_ids: list[int]) -> str:
@@ -507,6 +576,7 @@ def run_cycle() -> None:
             elif _consecutive_empty_leaderboard == 0:
                 alerts.resolve_alert(session, "empty_data")
 
+            reresolver_acoes(session, ctx)
             check_exits(session, ctx)
             processar_sinais(session, ctx)
             # observacao de lancamentos: coleta evidencia, nunca compra
