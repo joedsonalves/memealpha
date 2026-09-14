@@ -36,50 +36,50 @@ class Definicao:
 DEFINICOES: list[Definicao] = [
     # --- Sinal de compra ---
     Definicao("top_n_baleias", "int", 30, "Top N do leaderboard",
-              "Só carteiras dentro deste ranking contam como baleia.", "Compra"),
+              "Só carteiras dentro deste ranking contam como baleia.", "Compra (sinal de baleia)"),
     Definicao("min_baleias", "int", 2, "Baleias para comprar",
-              "Quantas baleias distintas do top N comprando o mesmo token disparam a compra.", "Compra"),
+              "Quantas baleias distintas do top N comprando o mesmo token disparam a compra.", "Compra (sinal de baleia)"),
     Definicao("janela_sinal_horas", "float", 6.0, "Janela do sinal (horas)",
-              "As compras das baleias precisam ter sido vistas dentro desta janela para contarem juntas.", "Compra"),
+              "As compras das baleias precisam ter sido vistas dentro desta janela para contarem juntas.", "Compra (sinal de baleia)"),
     Definicao("compra_minima_baleia_usd", "float", 500.0, "Compra mínima da baleia (US$)",
               "Compra de baleia abaixo disto não conta como sinal - poeira de $3 não é convicção. "
-              "0 aceita qualquer valor.", "Compra"),
+              "0 aceita qualquer valor.", "Compra (sinal de baleia)"),
     Definicao("exigir_baleia_ainda_dentro", "bool", True, "Exigir que a baleia ainda esteja dentro",
               "Só conta a baleia se a última ação dela NAQUELE token for uma compra. Sem isto o bot "
-              "entra atrás de quem já começou a vender.", "Compra"),
+              "entra atrás de quem já começou a vender.", "Compra (sinal de baleia)"),
     Definicao("idade_maxima_token_horas", "float", 0.0, "Idade máxima do token (horas)",
               "Não compra token mais velho que isto. Vem DESLIGADO (0) de propósito: medido em "
               "13/09, nenhum dos 20 tokens que as baleias do top 50 compraram em 48h tinha menos "
               "de 7 dias, e a mediana era 44 dias. As baleias deste leaderboard não operam "
               "lançamento - ligar este filtro pararia o bot. Só faz sentido se a estratégia mudar "
-              "para caçar token novo. Idade desconhecida bloqueia a compra quando ligado.", "Compra"),
+              "para caçar token novo. Idade desconhecida bloqueia a compra quando ligado.", "Compra (sinal de baleia)"),
     Definicao("max_posicoes_abertas", "int", 20, "Máximo de posições abertas",
-              "Trava de risco: 0 desliga o limite. Impede a banca inteira virar 50 posições minúsculas.", "Compra"),
+              "Trava de risco: 0 desliga o limite. Impede a banca inteira virar 50 posições minúsculas.", "Compra (sinal de baleia)"),
 
     # --- Tamanho da entrada ---
     Definicao("stake_pct_banca", "pct", 0.05, "Stake: % da banca",
-              "Percentual do caixa livre por entrada. Encolhe sozinho quando a banca cai.", "Stake"),
+              "Percentual do caixa livre por entrada. Encolhe sozinho quando a banca cai.", "Stake (sinal de baleia)"),
     Definicao("stake_teto_usd", "float", 500.0, "Stake: teto em US$",
-              "Teto por entrada, em dólar. 0 remove o teto.", "Stake"),
+              "Teto por entrada, em dólar. 0 remove o teto.", "Stake (sinal de baleia)"),
     Definicao("gas_usd_por_transacao", "float", 0.05, "Gás por transação (US$)",
               "Custo de rede por operação, cobrado na compra E na venda. Medido na Robinhood Chain "
               "em 14/09: o gás custa US$ 1,65e-7 por unidade, e um swap típico usa 150-250 mil "
               "unidades, dando US$ 0,025 a 0,04. Com banca pequena isto pesa: em trade de $5, ida "
-              "e volta come 2%.", "Stake"),
+              "e volta come 2%.", "Stake (sinal de baleia)"),
     Definicao("stake_minimo_usd", "float", 10.0, "Stake: mínimo em US$",
-              "Abaixo disto não vale a pena entrar - o sinal é registrado mas não compra.", "Stake"),
+              "Abaixo disto não vale a pena entrar - o sinal é registrado mas não compra.", "Stake (sinal de baleia)"),
     Definicao("reserva_caixa_pct", "pct", 0.20, "Reserva de caixa (%)",
               "Percentual da banca inicial que os sinais normais não podem gastar. Garante bala "
-              "para quando um sinal forte aparecer com o caixa já comprometido. 0 desliga.", "Stake"),
+              "para quando um sinal forte aparecer com o caixa já comprometido. 0 desliga.", "Stake (sinal de baleia)"),
     Definicao("reserva_liberada_na_conviccao", "bool", True, "Sinal convicto usa a reserva",
               "Ligado: só um sinal convicto encosta na reserva - que é o motivo dela existir. "
-              "Desligado: a reserva vira piso duro e nada a atravessa.", "Stake"),
+              "Desligado: a reserva vira piso duro e nada a atravessa.", "Stake (sinal de baleia)"),
     Definicao("conviccao_min_baleias", "int", 3, "Convicção: baleias para ampliar",
               "A partir deste número de baleias no mesmo sinal, a entrada usa o multiplicador "
-              "abaixo. Sempre acima de 'Baleias para comprar', senão todo sinal vira convicto.", "Stake"),
+              "abaixo. Sempre acima de 'Baleias para comprar', senão todo sinal vira convicto.", "Stake (sinal de baleia)"),
     Definicao("stake_multiplicador_conviccao", "float", 2.0, "Convicção: multiplicador",
               "Quanto a entrada cresce num sinal convicto (2 = dobra). Multiplica a % e o teto; "
-              "o limite de liquidez do pool não é multiplicado. 1 desliga.", "Stake"),
+              "o limite de liquidez do pool não é multiplicado. 1 desliga.", "Stake (sinal de baleia)"),
 
     # --- Saida ---
     Definicao("vender_apos_n_vendas", "int", 1, "Vender após N baleias venderem",
@@ -141,14 +141,14 @@ DEFINICOES: list[Definicao] = [
     # --- Observacao de lancamentos (nao compra nada) ---
     Definicao("observar_lancamentos", "bool", True, "Observar lançamentos",
               "Registra token recém-lançado e acompanha o preço SEM COMPRAR, para medir a taxa-base "
-              "de sucesso e descobrir que métricas do minuto zero separam quem sobe de quem morre.", "Observação"),
+              "de sucesso e descobrir que métricas do minuto zero separam quem sobe de quem morre.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_novos_por_ciclo", "int", 8, "Novos lançamentos por ciclo",
               "Teto de tokens novos registrados por ciclo. Nascem ~1.400 por dia; observar todos "
-              "custaria mais do que vale.", "Observação"),
+              "custaria mais do que vale.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_atualizar_por_ciclo", "int", 20, "Observações reamostradas por ciclo",
-              "Quantas observações abertas têm o preço atualizado a cada ciclo.", "Observação"),
+              "Quantas observações abertas têm o preço atualizado a cada ciclo.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_dias", "float", 3.0, "Janela de observação (dias)",
-              "Depois disto a observação é encerrada. O pico típico acontece em horas, não dias.", "Observação"),
+              "Depois disto a observação é encerrada. O pico típico acontece em horas, não dias.", "Observação de lançamentos (não compra)"),
 
     # --- Honestidade ---
     Definicao("gate_validacao_ativo", "bool", True, "Gate de validação automático",
