@@ -273,6 +273,17 @@
   .run-achado { border-left: 2px solid var(--panel-border); padding-left: 8px; margin-bottom: 8px; }
   .run-achado b { color: var(--text); }
   .spin { color: var(--amber); }
+
+  /* --- Auditoria de coerencia --- */
+  .aud-item { padding: 8px 10px; border-left: 3px solid var(--panel-border); margin-bottom: 6px;
+              border-radius: 4px; background: var(--overlay-subtle); font-size: 12px; }
+  .aud-item.erro { border-left-color: var(--red); }
+  .aud-item.atencao { border-left-color: var(--amber); }
+  .aud-item.nota { border-left-color: var(--dim); }
+  .aud-item .aud-titulo { font-weight: 700; }
+  .aud-item.erro .aud-titulo { color: var(--red); }
+  .aud-item.atencao .aud-titulo { color: var(--amber); }
+  .aud-item .aud-detalhe { color: var(--dim); margin-top: 3px; }
 </style>
 </head>
 <body>
@@ -330,6 +341,11 @@
         <button class="btn" onclick="carregarConfig(true)">DESFAZER</button>
         <span id="cfg-status" class="cfg-status"></span>
       </div>
+    </div>
+
+    <div class="panel">
+      <h2>Coerência da configuração <span class="mono-dim" style="font-weight:400;">(os valores juntos fazem sentido?)</span></h2>
+      <div id="coerencia"><div class="empty">carregando...</div></div>
     </div>
 
     <div class="panel">
@@ -640,6 +656,19 @@ function renderSnipeTargets(targets) {
     </div></div>`).join('');
 }
 
+function renderCoerencia(itens) {
+  if (!itens.length) {
+    document.getElementById('coerencia').innerHTML =
+      '<div class="empty">nada destoando — a combinação de valores está coerente</div>';
+    return;
+  }
+  document.getElementById('coerencia').innerHTML = itens.map(a => `
+    <div class="aud-item ${a.nivel}">
+      <div class="aud-titulo">${a.nivel === 'erro' ? '⛔' : a.nivel === 'atencao' ? '⚠' : 'ℹ'} ${esc(a.titulo)}</div>
+      <div class="aud-detalhe">${esc(a.detalhe)}</div>
+    </div>`).join('');
+}
+
 function renderHonesty(cats) {
   if (!cats.length) {
     document.getElementById('honesty-grid').innerHTML = '<div class="empty">sem trades fechados ainda</div>';
@@ -699,11 +728,12 @@ function renderAlerts(openAlerts, sessionState) {
 async function refresh() {
   try {
     const j = (u) => fetch(u).then(r => r.json());
-    const [state, trades, positions, wallets, scamChecks, runs, snipeTargets, openAlerts, honesty, sessionState, statusPesquisa] =
+    const [state, trades, positions, wallets, scamChecks, runs, snipeTargets, openAlerts, honesty, sessionState, statusPesquisa, coerencia] =
       await Promise.all([
         j('/api/state'), j('/api/trades?limit=40'), j('/api/positions'), j('/api/wallets?limit=40'),
         j('/api/scam_checks?limit=20'), j('/api/research_runs?limit=15'), j('/api/snipe_targets?limit=30'),
         j('/api/alerts'), j('/api/validation'), j('/api/session'), j('/api/research/status'),
+        j('/api/coerencia'),
       ]);
     renderTiles(state);
     renderTrades(trades);
@@ -714,6 +744,7 @@ async function refresh() {
     renderSnipeTargets(snipeTargets);
     renderAlerts(openAlerts, sessionState);
     renderHonesty(honesty);
+    renderCoerencia(coerencia);
   } catch (e) {
     console.error('refresh falhou', e);
   }

@@ -15,6 +15,7 @@ from sqlalchemy import func
 
 from . import (
     claude_research,
+    coerencia,
     config,
     secrets_crypto,
     session_login,
@@ -342,23 +343,19 @@ def get_snipe_targets(limit: int = 50):
 
 
 def _avisos_de_config(session) -> list[str]:
-    """Combinacoes que o codigo aceita mas que provavelmente nao sao o que a
-    pessoa quis. Aviso, nunca bloqueio - pode ser intencional, e travar a
-    configuracao do usuario na marra e pior do que deixar ele ver o efeito.
-    """
-    avisos = []
-    minimo = settings.get(session, "min_baleias")
-    convicto = settings.get(session, "conviccao_min_baleias")
-    if convicto <= minimo:
-        avisos.append(
-            f"'baleias para ampliar' ({convicto}) não é maior que 'baleias para comprar' "
-            f"({minimo}) — assim TODO sinal entra com o multiplicador."
-        )
-    if settings.get(session, "reserva_caixa_pct") >= 1.0:
-        avisos.append("reserva de 100% ou mais da banca — nenhum sinal normal vai conseguir comprar.")
-    if settings.get(session, "take_profit_pct") == 0 and settings.get(session, "vender_apos_n_vendas") == 0:
-        avisos.append("sem take-profit e sem venda por baleia: nada fecha posição além do stop/time-stop.")
-    return avisos
+    """Frases curtas pro dashboard, vindas de backend/coerencia.py - que e
+    onde mora a logica de "esses valores juntos fazem sentido?"."""
+    return [f"{a['titulo']}: {a['detalhe']}" for a in coerencia.verificar(session) if a["nivel"] != "nota"]
+
+
+@app.get("/api/coerencia")
+def get_coerencia():
+    """Auditoria completa da configuracao, com nivel por item."""
+    session = get_session()
+    try:
+        return coerencia.verificar(session)
+    finally:
+        session.close()
 
 
 @app.get("/api/settings")
