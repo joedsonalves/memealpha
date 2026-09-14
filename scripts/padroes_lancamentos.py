@@ -21,6 +21,22 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from backend.db import get_session, init_db  # noqa: E402
 from backend.models import LaunchObservation, Token  # noqa: E402
 
+# Preferir SEMPRE o segundo retrato: no nascimento as metricas nao existem
+# (3 holders, top10 de 100%, bundlers zerado em 89% dos casos medidos).
+METRICAS_MADURAS = [
+    ("bundlers_pct", "bundlers %"),
+    ("insiders_pct", "insiders %"),
+    ("snipers_count", "snipers"),
+    ("dev_pct", "dev %"),
+    ("top10_pct", "top 10 %"),
+    ("holders", "holders"),
+    ("liquidez_usd", "liquidez $"),
+    ("compradores_15min", "compradores 15min"),
+    ("compradores_1h", "compradores 1h"),
+    ("volume_1h_usd", "volume 1h $"),
+    ("taxa_efetiva_pct", "taxa efetiva %"),
+]
+
 METRICAS = [
     ("bundlers_pct", "bundlers %"),
     ("insiders_pct", "insiders %"),
@@ -85,7 +101,9 @@ def main() -> None:
             return
 
         for obs, _ in uteis:
-            obs._mult = obs.preco_pico_usd / obs.preco_inicial_usd
+            # pico_mult vem dos candles (caminho inteiro); so cai na amostragem
+            # esparsa quando a observacao ainda nao maturou.
+            obs._mult = obs.pico_mult or (obs.preco_pico_usd / obs.preco_inicial_usd)
             obs._agora = (obs.preco_ultimo_usd or 0) / obs.preco_inicial_usd
 
         mults = sorted(o._mult for o, _ in uteis)
@@ -107,11 +125,21 @@ def main() -> None:
             print("  amostra insuficiente em um dos grupos - deixe coletar mais tempo.")
             return
 
-        print(f"  {'métrica no nascimento':<26} {'subiu':>12} {'não subiu':>12}   diferença")
+        com_retrato = [o for o in subiram + morreram if o.metricas_maduras]
+        usar_maduras = len(com_retrato) >= 0.5 * len(subiram + morreram)
+        fonte = "aos 30min (retrato maduro)" if usar_maduras else "no nascimento (ainda vazio!)"
+        print(f"  {'métrica ' + fonte:<26} {'subiu':>12} {'não subiu':>12}   diferença")
         print("  " + "-" * 68)
-        for campo, rotulo in METRICAS:
-            a = _mediana([getattr(o, campo) for o in subiram])
-            b = _mediana([getattr(o, campo) for o in morreram])
+
+        def valor(o, campo):
+            if usar_maduras and o.metricas_maduras:
+                return (o.metricas_maduras or {}).get(campo)
+            return getattr(o, campo, None)
+
+        lista = METRICAS_MADURAS if usar_maduras else METRICAS
+        for campo, rotulo in lista:
+            a = _mediana([valor(o, campo) for o in subiram])
+            b = _mediana([valor(o, campo) for o in morreram])
             if a is None or b is None:
                 continue
             if b != 0:

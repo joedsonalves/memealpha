@@ -174,49 +174,96 @@ def observar_lancamento(session: Session, token: Token) -> "LaunchObservation | 
 
 
 def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25) -> int:
-    """Reamostra preco das observacoes abertas e encerra as que passaram da
-    janela. Retorna quantas foram atualizadas."""
+    """Avanca as observacoes abertas em duas etapas, e fecha na maturidade.
+
+    1. **Segundo retrato** (aos `observacao_metricas_minutos`): as metricas
+       comportamentais so existem depois que houve negociacao. No minuto zero
+       o token tem 3 holders e top10 de 100% - medido, bundlers ficou zerado
+       em 678 de 762 observacoes feitas no nascimento. E ESTE retrato que
+       serve de criterio de compra, nao o do nascimento.
+    2. **Maturidade** (as `observacao_maturar_horas`): busca os candles UMA
+       vez e calcula pico e tempo-ate-o-pico do caminho inteiro, com
+       resolucao de minutos. Amostrar preco a cada ciclo nao escala - com
+       762 observacoes abertas e 20 reamostradas por ciclo, cada token era
+       revisitado a cada 38 ciclos, o que dava 2 pontos de preco por token.
+
+    Retorna quantas foram tocadas.
+    """
+    from . import settings
     from .models import LaunchObservation
 
-    limite = utcnow() - timedelta(days=dias)
+    idade_metricas = settings.get(session, "observacao_metricas_minutos")
+    maturar_horas = settings.get(session, "observacao_maturar_horas")
+    limite_descarte = utcnow() - timedelta(days=dias)
+
     abertas = (
         session.query(LaunchObservation)
         .filter(LaunchObservation.encerrada.is_(False))
-        .order_by(LaunchObservation.atualizado_em)
+        .order_by(LaunchObservation.descoberto_em)
         .limit(maximo)
         .all()
     )
 
-    atualizadas = 0
+    tocadas = 0
     for obs in abertas:
-        if obs.descoberto_em < limite:
+        agora = utcnow()
+        idade_h = (agora - obs.descoberto_em).total_seconds() / 3600
+        token = session.query(Token).filter_by(id=obs.token_id).one()
+
+        if obs.descoberto_em < limite_descarte:
             obs.encerrada = True
             session.commit()
             continue
 
-        token = session.query(Token).filter_by(id=obs.token_id).one()
-        d = mobula.detalhes(token.chain, token.contract_address)
-        preco = (d or {}).get("priceUSD")
-        agora = utcnow()
-        if not preco:
-            obs.atualizado_em = agora
-            session.commit()
+        # 1) segundo retrato, quando as metricas ja se formaram
+        if obs.metricas_maduras is None and idade_h * 60 >= idade_metricas:
+            d = mobula.detalhes(token.chain, token.contract_address)
+            if d:
+                obs.metricas_maduras = {
+                    "bundlers_count": d.get("bundlersCount"),
+                    "bundlers_pct": d.get("bundlersHoldingsPercentage"),
+                    "insiders_count": d.get("insidersCount"),
+                    "insiders_pct": d.get("insidersHoldingsPercentage"),
+                    "snipers_count": d.get("snipersCount"),
+                    "dev_pct": d.get("devHoldingsPercentage"),
+                    "top10_pct": d.get("top10HoldingsPercentage"),
+                    "holders": d.get("holdersCount"),
+                    "liquidez_usd": d.get("liquidityUSD"),
+                    "compradores_15min": d.get("buyers15min"),
+                    "compradores_1h": d.get("buyers1h"),
+                    "volume_1h_usd": d.get("volume1hUSD"),
+                    "taxa_efetiva_pct": _taxa_efetiva_pct(d),
+                    "preco_usd": d.get("priceUSD"),
+                }
+                obs.metricas_maduras_em = agora
+                session.commit()
+                tocadas += 1
             continue
 
-        obs.preco_ultimo_usd = preco
-        if obs.preco_pico_usd is None or preco > obs.preco_pico_usd:
-            obs.preco_pico_usd = preco
-            obs.pico_em = agora
-        # a serie fica limitada: o valor esta na forma da curva, nao em
-        # guardar milhares de pontos por token.
-        amostras = list(obs.amostras or [])
-        amostras.append([agora.isoformat(), preco])
-        obs.amostras = amostras[-200:]
-        obs.atualizado_em = agora
-        session.commit()
-        atualizadas += 1
+        # 2) maturidade: uma chamada de candles resolve o caminho inteiro
+        if idade_h >= maturar_horas:
+            candles = mobula.ohlcv(
+                token.chain,
+                token.contract_address,
+                period="5m",
+                desde_ms=int(obs.descoberto_em.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                quantidade=int(maturar_horas * 12) + 24,
+            )
+            fechamentos = [c for c in candles if c.get("close")]
+            if fechamentos and obs.preco_inicial_usd:
+                pico = max(fechamentos, key=lambda c: c["close"])
+                obs.preco_pico_usd = pico["close"]
+                obs.pico_em = agora
+                obs.preco_ultimo_usd = fechamentos[-1]["close"]
+                obs.pico_mult = pico["close"] / obs.preco_inicial_usd
+                inicio_ms = fechamentos[0]["time"]
+                obs.horas_ate_pico = (pico["time"] - inicio_ms) / 3_600_000
+            obs.encerrada = True
+            obs.atualizado_em = agora
+            session.commit()
+            tocadas += 1
 
-    return atualizadas
+    return tocadas
 
 
 def rodar_observacao(session: Session, ctx, log=print) -> None:

@@ -147,6 +147,13 @@ DEFINICOES: list[Definicao] = [
               "custaria mais do que vale.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_atualizar_por_ciclo", "int", 20, "Observações reamostradas por ciclo",
               "Quantas observações abertas têm o preço atualizado a cada ciclo.", "Observação de lançamentos (não compra)"),
+    Definicao("observacao_metricas_minutos", "float", 30.0, "Idade do 2º retrato (min)",
+              "Quando tirar o retrato comportamental que vale como critério. No minuto zero o token "
+              "tem 3 holders e top 10 de 100% - bundler e insider ainda não existem porque ninguém "
+              "negociou. Medido: bundlers zerado em 89% das observações feitas no nascimento.", "Observação de lançamentos (não compra)"),
+    Definicao("observacao_maturar_horas", "float", 6.0, "Maturar em (horas)",
+              "Idade em que a observação é fechada e o resultado calculado pelos CANDLES - caminho "
+              "de preço completo numa chamada, em vez de amostragem esparsa.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_dias", "float", 3.0, "Janela de observação (dias)",
               "Depois disto a observação é encerrada. O pico típico acontece em horas, não dias.", "Observação de lançamentos (não compra)"),
 

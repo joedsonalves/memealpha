@@ -23,6 +23,12 @@ _ADDED_COLUMNS = {
         "gas_acumulado_usd": "FLOAT DEFAULT 0",
     },
     "trades": {"gas_usd": "FLOAT"},
+    "launch_observations": {
+        "metricas_maduras": "JSON",
+        "metricas_maduras_em": "DATETIME",
+        "pico_mult": "FLOAT",
+        "horas_ate_pico": "FLOAT",
+    },
     "tokens": {
         "launched_at": "DATETIME",
         "launch_factory": "VARCHAR(64)",

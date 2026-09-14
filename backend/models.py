@@ -385,3 +385,13 @@ class LaunchObservation(Base):
     atualizado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     encerrada: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     amostras: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [[ts_iso, preco], ...]
+
+    # Segundo retrato, tirado quando as metricas JA EXISTEM. No minuto zero o
+    # token tem 3 holders e top10 de 100% - nao ha bundler nem insider porque
+    # nao houve negociacao ainda. Medido: bundlers_pct era 0 em 678 de 762
+    # observacoes. E este retrato que serve de criterio, nao o do nascimento.
+    metricas_maduras: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    metricas_maduras_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # resultado final, calculado dos candles (nao da amostragem esparsa)
+    pico_mult: Mapped[float | None] = mapped_column(Float, nullable=True)
+    horas_ate_pico: Mapped[float | None] = mapped_column(Float, nullable=True)
