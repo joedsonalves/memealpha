@@ -71,7 +71,8 @@ o histórico; não afeta a sessão logada.
 
 | | |
 |---|---|
-| **Compra** | N baleias distintas do top X do leaderboard compraram o mesmo token dentro da janela (padrão: 2 baleias, top 30, 6h) |
+| **Compra** | N baleias distintas do top X compraram o mesmo token na janela (padrão: 2 baleias, top 30, 6h) |
+| **Só conta se** | a compra da baleia for acima do mínimo (padrão $500) **e** a última ação dela naquele token ainda for uma compra — não se entra atrás de quem já está vendendo |
 | **Venda** | quando a primeira das baleias que originaram a posição vender — ou no take-profit (padrão +3000%) |
 | **Sem** | stop-loss e time-stop vêm desligados (existem como campos, zerados) |
 | **Entrada** | % do caixa utilizável com teto em US$, limitada ainda a 1% da liquidez do pool |
