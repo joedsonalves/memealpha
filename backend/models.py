@@ -44,6 +44,12 @@ class Token(Base):
     symbol: Mapped[str | None] = mapped_column(String(64), nullable=True)
     name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # Nascimento do contrato, lido on-chain (nao e "quando o bot viu"). Sem
+    # isto nao da pra medir nada desde o lancamento - nem idade de verdade
+    # pro Scam Gate, que hoje depende do texto "Created" da pagina.
+    launched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    launch_factory: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    launch_factory_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     snapshots: Mapped[list["TokenSnapshot"]] = relationship(back_populates="token")
 

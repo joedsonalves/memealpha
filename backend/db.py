@@ -18,6 +18,11 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 _ADDED_COLUMNS = {
     "wallets": {"leaderboard_rank": "INTEGER"},
     "positions": {"signal_wallet_ids": "JSON"},
+    "tokens": {
+        "launched_at": "DATETIME",
+        "launch_factory": "VARCHAR(64)",
+        "launch_factory_name": "VARCHAR(128)",
+    },
 }
 
 
