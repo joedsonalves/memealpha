@@ -231,11 +231,27 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
     if not settings.get(session, "observar_lancamentos"):
         return
 
+    frescos = []
+    # 1) aba Bonding do fomo.family - traz sobretudo Solana (pump.fun)
     try:
-        frescos = tokens_em_bonding(ctx)
+        frescos.extend(tokens_em_bonding(ctx))
     except Exception as exc:
-        log(f"  [observacao] nao consegui ler lancamentos: {exc}")
-        frescos = []
+        log(f"  [observacao] aba Bonding indisponivel: {exc}")
+
+    # 2) fabricas da Robinhood Chain - onde esta a maior parte do movimento de
+    # baleia do bot, e que a aba Bonding nao cobre.
+    try:
+        from . import blockscout
+
+        explorer = blockscout.Explorer(ctx)
+        try:
+            for fabrica in list(FABRICAS_ROBINHOOD)[:2]:  # as duas da Pons V2
+                for endereco in lancamentos_da_fabrica(explorer, fabrica, maximo=10):
+                    frescos.append(("robinhood", endereco, None))
+        finally:
+            explorer.close()
+    except Exception as exc:
+        log(f"  [observacao] fabricas da Robinhood indisponiveis: {exc}")
 
     teto_novos = settings.get(session, "observacao_novos_por_ciclo")
     registrados = 0
@@ -320,3 +336,33 @@ def eh_projeto_listado(session: Session, token: Token, revalidar_horas: float = 
     token.listado_checado_em = utcnow()
     session.commit()
     return bool(token.projeto_listado)
+
+
+def lancamentos_da_fabrica(explorer, fabrica: str, maximo: int = 30) -> list[str]:
+    """Enderecos de token recem-lancados por uma fabrica, lendo os LOGS dela.
+
+    Os logs vem decodificados pelo explorer e trazem o parametro `token` com o
+    endereco do contrato novo - e uma requisicao cobre dezenas de lancamentos
+    de uma vez. E o caminho barato: ler a transacao de cada lancamento para
+    achar o `created_contract` custaria uma requisicao por token, num explorer
+    que limita taxa, com cerca de um lancamento por minuto.
+
+    Mais recente primeiro; lista vazia se nao der pra ler.
+    """
+    resposta = explorer.get(f"/api/v2/addresses/{fabrica}/logs")
+    itens = (resposta or {}).get("items") or []
+
+    enderecos: list[str] = []
+    for log in itens:
+        if not isinstance(log, dict):
+            continue
+        decodificado = log.get("decoded") or {}
+        for parametro in decodificado.get("parameters") or []:
+            if parametro.get("name") == "token" and parametro.get("value"):
+                endereco = str(parametro["value"]).lower()
+                if endereco not in enderecos:
+                    enderecos.append(endereco)
+                break
+        if len(enderecos) >= maximo:
+            break
+    return enderecos
