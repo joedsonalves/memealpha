@@ -327,3 +327,50 @@ class Setting(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class LaunchObservation(Base):
+    """Modo observacao do ramo de lancamento: registra token novo e acompanha
+    o que ACONTECERIA, sem comprar nada.
+
+    Existe para responder com dado, antes de arriscar banca, duas perguntas
+    que hoje sao chute: qual a taxa-base de sucesso de um lancamento (de ~1.400
+    por dia, quantos vao a algum lugar?) e quais metricas do momento zero
+    separam os que sobem dos que morrem.
+
+    As metricas comportamentais sao gravadas UMA VEZ, na descoberta - o valor
+    de "bundlers seguravam 40% quando nasceu" e justamente ser do inicio. Ja
+    preco e liquidez sao reamostrados ao longo do tempo em `amostras`.
+    """
+
+    __tablename__ = "launch_observations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_id: Mapped[int] = mapped_column(ForeignKey("tokens.id"), index=True, unique=True)
+    descoberto_em: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    launched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    idade_na_descoberta_h: Mapped[float | None] = mapped_column(Float, nullable=True)
+    launchpad: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # retrato comportamental do nascimento
+    bundlers_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bundlers_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    insiders_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    insiders_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    snipers_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dev_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    top10_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    security_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    holders_inicial: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    liquidez_inicial_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # taxas pagas / volume na janela curta: e a medida direta de quanto custa
+    # entrar cedo, que e o que decidiria a viabilidade do ramo.
+    taxa_efetiva_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    preco_inicial_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    preco_pico_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pico_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    preco_ultimo_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    atualizado_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    encerrada: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    amostras: Mapped[list | None] = mapped_column(JSON, nullable=True)  # [[ts_iso, preco], ...]

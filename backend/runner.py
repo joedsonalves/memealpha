@@ -474,6 +474,8 @@ def run_cycle() -> None:
 
             check_exits(session, ctx)
             processar_sinais(session, ctx)
+            # observacao de lancamentos: coleta evidencia, nunca compra
+            launchpad.rodar_observacao(session, ctx, log=_log)
             rodar_pesquisas_automaticas(session)
 
         _log("Ciclo concluido.")

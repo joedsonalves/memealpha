@@ -114,6 +114,18 @@ DEFINICOES: list[Definicao] = [
     Definicao("perfil_idade_minutos", "float", 20.0, "Idade mínima para revisitar (min)",
               "Não revisita um perfil lido há menos que isto.", "Coleta"),
 
+    # --- Observacao de lancamentos (nao compra nada) ---
+    Definicao("observar_lancamentos", "bool", True, "Observar lançamentos",
+              "Registra token recém-lançado e acompanha o preço SEM COMPRAR, para medir a taxa-base "
+              "de sucesso e descobrir que métricas do minuto zero separam quem sobe de quem morre.", "Observação"),
+    Definicao("observacao_novos_por_ciclo", "int", 8, "Novos lançamentos por ciclo",
+              "Teto de tokens novos registrados por ciclo. Nascem ~1.400 por dia; observar todos "
+              "custaria mais do que vale.", "Observação"),
+    Definicao("observacao_atualizar_por_ciclo", "int", 20, "Observações reamostradas por ciclo",
+              "Quantas observações abertas têm o preço atualizado a cada ciclo.", "Observação"),
+    Definicao("observacao_dias", "float", 3.0, "Janela de observação (dias)",
+              "Depois disto a observação é encerrada. O pico típico acontece em horas, não dias.", "Observação"),
+
     # --- Honestidade ---
     Definicao("gate_validacao_ativo", "bool", True, "Gate de validação automático",
               "Desliga a estratégia sozinho se, com trades suficientes, ela não bater as baselines. É a trava anti-autoengano.", "Honestidade"),
