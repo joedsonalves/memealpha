@@ -17,7 +17,12 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 # com "no such column" na primeira query. Idempotente: roda todo boot.
 _ADDED_COLUMNS = {
     "wallets": {"leaderboard_rank": "INTEGER"},
-    "positions": {"signal_wallet_ids": "JSON", "peak_price_usd": "FLOAT"},
+    "positions": {
+        "signal_wallet_ids": "JSON",
+        "peak_price_usd": "FLOAT",
+        "gas_acumulado_usd": "FLOAT DEFAULT 0",
+    },
+    "trades": {"gas_usd": "FLOAT"},
     "tokens": {
         "launched_at": "DATETIME",
         "launch_factory": "VARCHAR(64)",

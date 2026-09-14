@@ -125,9 +125,14 @@ def execute_simulated_buy(
     config_version_id: int | None = None,
 ) -> Trade | None:
     wallet = get_fictitious_wallet(session)
+    gas = settings.get(session, "gas_usd_por_transacao")
     size_usd = compute_position_size_usd(
         session, wallet.cash_usd, liquidity_usd, n_baleias=len(signal_wallet_ids or [])
     )
+    # o gas sai do mesmo caixa: nao adianta dimensionar a ordem ignorando que
+    # ainda e preciso pagar a rede pra ela existir.
+    if size_usd + gas > wallet.cash_usd:
+        size_usd = wallet.cash_usd - gas
     if size_usd < settings.get(session, "stake_minimo_usd"):
         # caixa no piso da reserva, liquidez baixa demais, ou os dois
         return None
@@ -146,6 +151,7 @@ def execute_simulated_buy(
         ts_fill=now,
         size_usd=size_usd,
         modeled_slippage_pct=slippage_pct,
+        gas_usd=gas,
         fill_price_usd=fill_price,
         pnl_usd=None,
         is_simulated=True,
@@ -169,6 +175,7 @@ def execute_simulated_buy(
             # o pico comeca no proprio preco de entrada: antes de subir, o
             # trailing mede a queda a partir de onde se comprou.
             peak_price_usd=fill_price,
+            gas_acumulado_usd=gas,
         )
         session.add(position)
     else:
@@ -178,8 +185,9 @@ def execute_simulated_buy(
         # reforco de posicao herda as baleias novas tambem - a saida passa a
         # considerar qualquer uma das duas levas.
         position.signal_wallet_ids = sorted(set((position.signal_wallet_ids or []) + (signal_wallet_ids or [])))
+        position.gas_acumulado_usd = (position.gas_acumulado_usd or 0.0) + gas
 
-    wallet.cash_usd -= size_usd
+    wallet.cash_usd -= size_usd + gas
     wallet.updated_at = now
 
     session.commit()
@@ -202,7 +210,10 @@ def execute_simulated_sell(
     slippage_pct = compute_slippage_pct(size_usd, liquidity_usd)
     fill_price = price_usd * (1 - slippage_pct) * (1 - config.SIMULATED_FEE_PCT)
 
-    pnl_usd = (fill_price - position.avg_entry_price_usd) * position.quantity
+    gas = settings.get(session, "gas_usd_por_transacao")
+    gas_total = (position.gas_acumulado_usd or 0.0) + gas
+    # PnL honesto: o que a posicao rendeu MENOS a rede cobrada nas duas pernas
+    pnl_usd = (fill_price - position.avg_entry_price_usd) * position.quantity - gas_total
 
     now = utcnow()
     entry_ts = position.opened_at
@@ -217,6 +228,7 @@ def execute_simulated_sell(
         ts_fill=now,
         size_usd=quantity * fill_price,
         modeled_slippage_pct=slippage_pct,
+        gas_usd=gas,
         fill_price_usd=fill_price,
         pnl_usd=pnl_usd,
         is_simulated=True,
@@ -225,7 +237,7 @@ def execute_simulated_sell(
     )
     session.add(trade)
 
-    wallet.cash_usd += quantity * fill_price
+    wallet.cash_usd += quantity * fill_price - gas
     wallet.updated_at = now
 
     position.quantity = 0

@@ -61,6 +61,11 @@ DEFINICOES: list[Definicao] = [
               "Percentual do caixa livre por entrada. Encolhe sozinho quando a banca cai.", "Stake"),
     Definicao("stake_teto_usd", "float", 500.0, "Stake: teto em US$",
               "Teto por entrada, em dólar. 0 remove o teto.", "Stake"),
+    Definicao("gas_usd_por_transacao", "float", 0.05, "Gás por transação (US$)",
+              "Custo de rede por operação, cobrado na compra E na venda. Medido na Robinhood Chain "
+              "em 14/09: o gás custa US$ 1,65e-7 por unidade, e um swap típico usa 150-250 mil "
+              "unidades, dando US$ 0,025 a 0,04. Com banca pequena isto pesa: em trade de $5, ida "
+              "e volta come 2%.", "Stake"),
     Definicao("stake_minimo_usd", "float", 10.0, "Stake: mínimo em US$",
               "Abaixo disto não vale a pena entrar - o sinal é registrado mas não compra.", "Stake"),
     Definicao("reserva_caixa_pct", "pct", 0.20, "Reserva de caixa (%)",

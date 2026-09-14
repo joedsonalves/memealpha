@@ -156,6 +156,10 @@ class Position(Base):
     # posicao (e nao recalculado dos snapshots) porque o trailing precisa do
     # pico que o bot realmente observou, no ritmo em que ele observa.
     peak_price_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # gas ja pago nesta posicao (entradas). O PnL da venda desconta isto mais
+    # o gas da propria venda - sem isso a banca pequena parece render mais do
+    # que rende.
+    gas_acumulado_usd: Mapped[float] = mapped_column(Float, default=0.0)
 
     __table_args__ = (
         UniqueConstraint("token_id", "category", "portfolio", name="uq_open_position_per_category_portfolio"),
@@ -178,6 +182,7 @@ class Trade(Base):
     ts_fill: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     size_usd: Mapped[float] = mapped_column(Float)
     modeled_slippage_pct: Mapped[float] = mapped_column(Float)
+    gas_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     fill_price_usd: Mapped[float] = mapped_column(Float)
     pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=True)
