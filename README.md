@@ -43,12 +43,21 @@ puro — ver `backend/secrets_crypto.py`).
 ### 3. Rodar
 
 **Opção rápida — Windows:** dê dois cliques em `start.bat`. Confere dependências (instala se
-faltar), abre a janela de login se ainda não houver sessão, e sobe o loop de trading e o dashboard
-cada um na sua janela, abrindo o navegador sozinho.
+faltar), abre a janela de login se ainda não houver sessão, **imprime onde o projeto parou** (banca,
+posições, quanto já foi coletado e qual o próximo passo) e sobe o loop de trading e o dashboard cada
+um na sua janela, abrindo o navegador sozinho.
+
+A coleta e a observação de lançamentos **retomam sozinhas** ao reiniciar — nada precisa ser
+religado à mão depois de uma parada.
 
 **Opção manual:**
 
 ```
+python -m scripts.status              # onde paramos: banca, posicoes, coleta e proximo passo
+python -m scripts.auditar_config      # as configuracoes juntas fazem sentido?
+python -m scripts.padroes_lancamentos # o que os lancamentos que subiram tinham em comum
+python -m scripts.cenarios_banca      # exercita a banca em cenarios extremos (banco temporario)
+python -m scripts.arquivar_run "nome"  # congela banco + CSVs + config em data/arquivo/
 python -m backend.session_login       # checa a sessao do fomo.family e loga se preciso
 python -m backend.runner              # um ciclo e sai (bom pra testar)
 python -m backend.runner --loop 600   # loop continuo, ~10 min entre ciclos

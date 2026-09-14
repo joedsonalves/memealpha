@@ -57,9 +57,17 @@ if not errorlevel 1 (
     echo.
 )
 
+REM --- Onde paramos ---------------------------------------------------------
+REM Mostra banca, posicoes e quanto ja foi coletado para as categorias novas,
+REM pra retomar depois de dias (ou de queda de luz) sem reconstruir contexto.
+
+python -m scripts.status
+echo.
+
 REM --- Sobe o loop e o dashboard ---------------------------------------------
 
 echo  Loop de trading -^> pausa de %LOOP_SECONDS%s entre ciclos (janela separada)
+echo  A coleta e a observacao de lancamentos retomam sozinhas.
 start "MemeAlpha - Runner" cmd /k "cd /d "%~dp0" && python -m backend.runner --loop %LOOP_SECONDS%"
 
 timeout /t 3 /nobreak >nul
