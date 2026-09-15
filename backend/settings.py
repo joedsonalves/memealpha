@@ -151,11 +151,15 @@ DEFINICOES: list[Definicao] = [
               "Quando tirar o retrato comportamental que vale como critério. No minuto zero o token "
               "tem 3 holders e top 10 de 100% - bundler e insider ainda não existem porque ninguém "
               "negociou. Medido: bundlers zerado em 89% das observações feitas no nascimento.", "Observação de lançamentos (não compra)"),
-    Definicao("observacao_maturar_horas", "float", 6.0, "Maturar em (horas)",
+    Definicao("observacao_maturar_horas", "float", 24.0, "Maturar em (horas)",
               "Idade em que a observação é fechada e o resultado calculado pelos CANDLES - caminho "
-              "de preço completo numa chamada, em vez de amostragem esparsa.", "Observação de lançamentos (não compra)"),
+              "de preço completo numa chamada, em vez de amostragem esparsa. Estava em 6h, e 6h "
+              "cegava justamente o caso que a categoria existe pra pegar: o FLYBRAIN fez o topo na "
+              "7,9ª hora, na borda da janela de candles, e quem topa em 12h ou 24h não aparecia de "
+              "jeito nenhum. Custa uma chamada igual - só olha mais longe.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_dias", "float", 3.0, "Janela de observação (dias)",
-              "Depois disto a observação é encerrada. O pico típico acontece em horas, não dias.", "Observação de lançamentos (não compra)"),
+              "Depois disto a observação é encerrada sem resultado. Precisa ser maior que 'Maturar "
+              "em (horas)', senão a observação é descartada antes de virar medida.", "Observação de lançamentos (não compra)"),
 
     # --- Honestidade ---
     Definicao("gate_validacao_ativo", "bool", True, "Gate de validação automático",

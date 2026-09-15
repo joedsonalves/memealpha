@@ -21,6 +21,7 @@ Duas frentes, com custos bem diferentes:
    por minuto. Por isso o feed entra como watchlist, nao como gatilho.
 """
 
+from itertools import zip_longest
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
@@ -38,6 +39,13 @@ FABRICAS_ROBINHOOD = {
     "0x22e99278308B393ea1260859B181AD7E78f5eeED": "Long.xyz",
     "0xe64AC4113848BBC1a6dDE1A6D1da96720A36F297": "RWA ERC20 Launchpad",
 }
+
+
+# Como cada fabrica chama o endereco do token recem-criado no log decodificado.
+# Ordem importa: `asset` da Long.xyz vem junto de `poolOrHook` com o MESMO
+# valor, entao qualquer um dos dois serve, mas manter a lista explicita evita
+# capturar por engano um endereco que nao e o token (numeraire, launcher).
+NOMES_DE_PARAMETRO_DO_TOKEN = ("token", "asset")
 
 
 # networkId como o fomo.family usa na API propria (visto no trafego da pagina)
@@ -361,9 +369,24 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
 
         explorer = blockscout.Explorer(ctx)
         try:
-            for fabrica in list(FABRICAS_ROBINHOOD)[:2]:  # as duas da Pons V2
-                for endereco in lancamentos_da_fabrica(explorer, fabrica, maximo=10):
-                    frescos.append(("fabrica", "robinhood", endereco, None))
+            # TODAS as fabricas, e intercaladas. Antes eram so as duas da Pons
+            # V2, e isso enviesou a coleta inteira: de 1.334 lancamentos
+            # observados, 1.211 eram Pons V2 - a fabrica que, em 5 dias,
+            # produziu UM unico token que alguma baleia do top 50 comprou,
+            # contra 4 da Long.xyz que nem era lida. Intercalar importa porque
+            # a Pons V2 lanca ~1 por minuto e as outras bem menos: em ordem,
+            # ela sozinha estouraria o teto do ciclo e as outras nunca
+            # apareceriam.
+            por_fabrica = []
+            for fabrica in FABRICAS_ROBINHOOD:
+                try:
+                    por_fabrica.append(lancamentos_da_fabrica(explorer, fabrica, maximo=10))
+                except Exception as exc:
+                    log(f"  [observacao] fabrica {FABRICAS_ROBINHOOD[fabrica]} indisponivel: {exc}")
+            for enderecos in zip_longest(*por_fabrica):
+                for endereco in enderecos:
+                    if endereco:
+                        frescos.append(("fabrica", "robinhood", endereco, None))
         finally:
             explorer.close()
     except Exception as exc:
@@ -457,11 +480,18 @@ def eh_projeto_listado(session: Session, token: Token, revalidar_horas: float = 
 def lancamentos_da_fabrica(explorer, fabrica: str, maximo: int = 30) -> list[str]:
     """Enderecos de token recem-lancados por uma fabrica, lendo os LOGS dela.
 
-    Os logs vem decodificados pelo explorer e trazem o parametro `token` com o
-    endereco do contrato novo - e uma requisicao cobre dezenas de lancamentos
-    de uma vez. E o caminho barato: ler a transacao de cada lancamento para
-    achar o `created_contract` custaria uma requisicao por token, num explorer
-    que limita taxa, com cerca de um lancamento por minuto.
+    Os logs vem decodificados pelo explorer e trazem o endereco do contrato
+    novo num parametro - uma requisicao cobre dezenas de lancamentos de uma
+    vez. E o caminho barato: ler a transacao de cada lancamento para achar o
+    `created_contract` custaria uma requisicao por token, num explorer que
+    limita taxa, com cerca de um lancamento por minuto.
+
+    **Cada fabrica batiza esse parametro do jeito dela**, e assumir um nome so
+    faz a fabrica inteira sumir em silencio: a Pons chama de `token`, a
+    Long.xyz emite `LaunchCreated(...)` e chama de `asset`. Como o codigo so
+    procurava `token`, a Long.xyz devolvia zero lancamento desde sempre - e ela
+    e a fabrica que mais produziu token que baleia do top 50 comprou (4,
+    contra 1 da Pons V2, que era a unica sendo lida de verdade).
 
     Mais recente primeiro; lista vazia se nao der pra ler.
     """
@@ -473,12 +503,17 @@ def lancamentos_da_fabrica(explorer, fabrica: str, maximo: int = 30) -> list[str
         if not isinstance(log, dict):
             continue
         decodificado = log.get("decoded") or {}
-        for parametro in decodificado.get("parameters") or []:
-            if parametro.get("name") == "token" and parametro.get("value"):
-                endereco = str(parametro["value"]).lower()
-                if endereco not in enderecos:
-                    enderecos.append(endereco)
-                break
+        por_nome = {
+            p.get("name"): p.get("value")
+            for p in (decodificado.get("parameters") or [])
+            if isinstance(p, dict)
+        }
+        bruto = next((por_nome[n] for n in NOMES_DE_PARAMETRO_DO_TOKEN if por_nome.get(n)), None)
+        if not bruto:
+            continue
+        endereco = str(bruto).lower()
+        if endereco not in enderecos:
+            enderecos.append(endereco)
         if len(enderecos) >= maximo:
             break
     return enderecos
