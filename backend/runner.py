@@ -95,6 +95,12 @@ def get_or_create_token(session, chain: str, contract_address: str, symbol: str 
     return token
 
 
+# O ranking do site tem 100 linhas (conferido em 15/09/2026). Abaixo disto a
+# leitura pegou a pagina no meio da montagem - a lista e virtualizada - e o que
+# veio nao e ranking nenhum.
+MINIMO_LEADERBOARD = 50
+
+
 def ingest_leaderboard_and_profiles(session, ctx) -> int:
     """Le o leaderboard e atualiza os perfis do topo (seguidores + swaps).
 
@@ -110,6 +116,20 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
     top_n = settings.get(session, "top_n_baleias")
     por_ciclo = settings.get(session, "perfis_por_ciclo")
     idade_minima = settings.get(session, "perfil_idade_minutos")
+
+    # Leitura curta e leitura QUEBRADA, nao um ranking menor - e gravar o rank
+    # a partir dela e pior que nao ler nada. Aconteceu em 14/09 23:01: um ciclo
+    # leu 3 linhas (o podio, que vem sem numero na tela e cai pra ordem de
+    # leitura) e carimbou #1, #2 e #3 em tres carteiras que nao estao no
+    # ranking - @sharingan, @gogson e @FuzzyGrumpyOpossum, com PnL de $68M
+    # contra $10M do #1 de verdade, ou seja, vindas de outra aba de filtro.
+    # As tres ficaram contando como baleia do top 50 desde entao.
+    if len(leaderboard) < MINIMO_LEADERBOARD:
+        _log(
+            f"  leitura curta demais ({len(leaderboard)} linhas, minimo {MINIMO_LEADERBOARD}) - "
+            "mantendo o ranking anterior e pulando os perfis deste ciclo."
+        )
+        return 0
 
     now = utcnow()
     pendentes = []
@@ -131,6 +151,24 @@ def ingest_leaderboard_and_profiles(session, ctx) -> int:
         )
         if dentro_do_topo and velho:
             pendentes.append((row["rank"], row["handle"]))
+
+    # Quem saiu do ranking PERDE o rank. Sem isto o numero e um carimbo que
+    # nunca vence: a carteira cai fora do top 100 e continua valendo como
+    # baleia pra sempre, porque o rank dela so era reescrito quando ela
+    # aparecia de novo. O ranking tem 100 linhas e o banco tinha 142 carteiras
+    # com rank - 14 delas empilhadas no #100, 7 no #99, que e onde cada uma
+    # estava no ultimo dia em que apareceu. No topo isso virava sinal: o
+    # "top 50" tinha 53 carteiras.
+    presentes = {row["handle"] for row in leaderboard}
+    caidas = (
+        session.query(Wallet)
+        .filter(Wallet.leaderboard_rank.isnot(None), Wallet.handle.notin_(presentes))
+        .all()
+    )
+    for wallet in caidas:
+        wallet.leaderboard_rank = None
+    if caidas:
+        _log(f"  {len(caidas)} carteiras sairam do ranking e perderam o rank.")
     session.commit()
 
     # mais alto no ranking primeiro: se o ciclo nao der conta de todos, quem
