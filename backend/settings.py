@@ -21,6 +21,27 @@ from . import config
 from .models import Setting
 
 
+# A qual ESTRATEGIA cada grupo de configuracao pertence. Existe porque com duas
+# categorias comprando a mesma banca, "Take-profit" e "Patamar antes de
+# proteger" aparecem na mesma tela e parecem a mesma coisa - e nao sao: uma vale
+# para o trade de baleia e a outra para o lancamento. Errar qual e qual custa
+# dinheiro, entao a separacao e explicita aqui e o dashboard desenha por ela.
+SECAO_POR_GRUPO = {
+    "Compra (sinal de baleia)": "Estratégia 1 — sinal de baleia",
+    "Stake (sinal de baleia)": "Estratégia 1 — sinal de baleia",
+    "Venda (token comum)": "Estratégia 1 — sinal de baleia",
+    "Projeto listado": "Estratégia 1 — sinal de baleia",
+    "Compra (lançamento)": "Estratégia 2 — lançamento",
+    "Venda (lançamento)": "Estratégia 2 — lançamento",
+    "Observação de lançamentos (não compra)": "Estratégia 2 — lançamento",
+}
+SECAO_PADRAO = "Geral — vale para as duas"
+
+
+def secao_do_grupo(grupo: str) -> str:
+    return SECAO_POR_GRUPO.get(grupo, SECAO_PADRAO)
+
+
 @dataclass(frozen=True)
 class Definicao:
     key: str
@@ -226,6 +247,13 @@ DEFINICOES: list[Definicao] = [
               "negociação nenhuma, e quanto o preço andou. É o único retrato que pode virar "
               "critério de compra - o dos 30 minutos chega depois do pico em 57% dos casos que "
               "sobem. Custa uma chamada por observação.", "Observação de lançamentos (não compra)"),
+    Definicao("observacao_sinais_idade_maxima_min", "float", 60.0, "Idade limite do retrato precoce (min)",
+              "Acima desta idade o retrato precoce nem é tentado - fica marcado como 'tarde demais', "
+              "SEM gastar chamada. Existe porque a cota da Mobula é escassa e a fila de observações "
+              "é processada da mais antiga para a mais nova: sem este corte, o orçamento inteiro do "
+              "ciclo ia para tokens velhos, e os recém-nascidos - que são o motivo do retrato - "
+              "nunca chegavam a ser lidos. A medição retroativa continua possível pelo "
+              "scripts.estudo_primeiros_minutos.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_metricas_minutos", "float", 30.0, "Idade do 2º retrato (min)",
               "Quando tirar o retrato comportamental que vale como critério. No minuto zero o token "
               "tem 3 holders e top 10 de 100% - bundler e insider ainda não existem porque ninguém "
@@ -318,6 +346,7 @@ def para_formulario(session: Session) -> list[dict]:
                 "rotulo": d.rotulo,
                 "ajuda": d.ajuda,
                 "grupo": d.grupo,
+                "secao": secao_do_grupo(d.grupo),
                 "valor": valor,
                 "default": (d.default * 100.0 if d.tipo == "pct" else d.default),
             }

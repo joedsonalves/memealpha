@@ -294,17 +294,39 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
     from .models import LaunchObservation
 
     idade_sinais = settings.get(session, "observacao_sinais_minutos")
+    idade_sinais_maxima = settings.get(session, "observacao_sinais_idade_maxima_min")
     idade_metricas = settings.get(session, "observacao_metricas_minutos")
     maturar_horas = settings.get(session, "observacao_maturar_horas")
     limite_descarte = utcnow() - timedelta(days=dias)
 
-    abertas = (
+    # A FILA TEM ORDEM DE PRIORIDADE, e ela importa mais do que parece: a cota
+    # da Mobula é escassa e um ciclo só consegue algumas chamadas. Processando
+    # da mais antiga para a mais nova, como era antes, o orçamento inteiro ia
+    # para observações velhas e o token recém-nascido - que é o único que ainda
+    # dá para fotografar nos primeiros minutos - nunca era alcançado.
+    corte_jovem = utcnow() - timedelta(minutes=idade_sinais_maxima)
+    jovens = (
         session.query(LaunchObservation)
-        .filter(LaunchObservation.encerrada.is_(False))
-        .order_by(LaunchObservation.descoberto_em)
+        .filter(
+            LaunchObservation.encerrada.is_(False),
+            LaunchObservation.sinais_iniciais.is_(None),
+            LaunchObservation.descoberto_em >= corte_jovem,
+        )
+        .order_by(LaunchObservation.descoberto_em.desc())
         .limit(maximo)
         .all()
     )
+    resto = (
+        session.query(LaunchObservation)
+        .filter(
+            LaunchObservation.encerrada.is_(False),
+            LaunchObservation.id.notin_([o.id for o in jovens]) if jovens else True,
+        )
+        .order_by(LaunchObservation.descoberto_em)
+        .limit(max(0, maximo - len(jovens)))
+        .all()
+    )
+    abertas = jovens + resto
 
     tocadas = 0
     for obs in abertas:
@@ -328,6 +350,13 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
                 # sem nascimento on-chain nao da pra contar "desde o minuto
                 # zero" - registrado como isso mesmo, e nao como volume zero.
                 obs.sinais_iniciais = {"sem_nascimento": True}
+                obs.sinais_iniciais_em = agora
+                session.commit()
+            elif idade_sinais_maxima > 0 and idade_real_min > idade_sinais_maxima:
+                # velho demais para fotografar ao vivo. Marcado sem gastar
+                # chamada, para a fila não travar em cima do passado - a
+                # medição retroativa é trabalho do scripts.estudo_primeiros_minutos.
+                obs.sinais_iniciais = {"tarde_demais": True, "idade_min": round(idade_real_min)}
                 obs.sinais_iniciais_em = agora
                 session.commit()
             else:
@@ -419,16 +448,36 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
 
 
 def rodar_observacao(session: Session, ctx, log=print) -> None:
-    """Passo do ciclo: descobre lancamentos novos e reamostra os abertos.
+    """Passo do ciclo: AVANCA as observacoes abertas e so entao descobre novas.
 
     NAO COMPRA NADA - e o ponto todo. Falha aqui nunca derruba o ciclo: e
     coleta de evidencia, nao operacao.
+
+    **A ordem e deliberada e custou uma coleta parada para ser descoberta.**
+    Antes era o contrario: descobrir primeiro, avancar depois. Cada token novo
+    registrado custa uma chamada a Mobula, e a cota do plano gratuito da para
+    poucas por minuto - entao o registro comia o orcamento inteiro do ciclo e o
+    avanco nunca acontecia. O problema e que o retrato dos primeiros minutos e
+    PERECIVEL: ou ele e tirado enquanto o token e novo, ou nao existe mais.
+    Registrar mais um lancamento, ao contrario, pode esperar o proximo ciclo -
+    nascem ~1.400 por dia.
     """
     from . import settings
     from .models import LaunchObservation
 
     if not settings.get(session, "observar_lancamentos"):
         return
+
+    # 0) avanca o que ja esta aberto - retrato precoce primeiro de tudo
+    try:
+        atualizadas = atualizar_observacoes(
+            session,
+            dias=settings.get(session, "observacao_dias"),
+            maximo=settings.get(session, "observacao_atualizar_por_ciclo"),
+        )
+    except Exception as exc:
+        log(f"  [observacao] falha ao reamostrar: {exc}")
+        atualizadas = 0
 
     # (fonte, chain, endereco, simbolo) - a fonte e o que permite comparar
     # depois "mangueira bruta" contra "lista curada" na MESMA rede.
@@ -505,16 +554,6 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
                 f"bundlers={obs.bundlers_pct if obs.bundlers_pct is None else round(obs.bundlers_pct)}% "
                 f"taxa={obs.taxa_efetiva_pct if obs.taxa_efetiva_pct is None else round(obs.taxa_efetiva_pct, 2)}%"
             )
-
-    try:
-        atualizadas = atualizar_observacoes(
-            session,
-            dias=settings.get(session, "observacao_dias"),
-            maximo=settings.get(session, "observacao_atualizar_por_ciclo"),
-        )
-    except Exception as exc:
-        log(f"  [observacao] falha ao reamostrar: {exc}")
-        atualizadas = 0
 
     abertas = session.query(LaunchObservation).filter(LaunchObservation.encerrada.is_(False)).count()
     if registrados or atualizadas:
