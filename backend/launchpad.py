@@ -248,25 +248,48 @@ def observar_lancamento(session: Session, token: Token, fonte: str = "fabrica") 
     return obs
 
 
-def sinais_dos_primeiros_minutos(velas: list[dict], minutos: int = 5) -> dict:
+def sinais_dos_primeiros_minutos(velas: list[dict], minutos: int = 5, inicio_ms: int | None = None) -> dict:
     """Sinal de vida dos primeiros minutos, a partir de velas de 1 minuto.
 
-    Tudo aqui e contado DESDE O NASCIMENTO, que e o que falta nos campos
-    prontos da Mobula: `buyers15min` e `volume1hUSD` sao janelas relativas ao
-    instante da consulta. Consultados aos 30 minutos de vida, eles falam dos
-    minutos 15-30 - e a mediana de "compradores_15min" deu 0 tanto para quem
-    fez 2x quanto para quem morreu, porque a essa altura ja tinha acabado.
+    Tudo e contado DESDE O NASCIMENTO, que e o que falta nos campos prontos da
+    Mobula: `buyers15min` e `volume1hUSD` sao janelas relativas ao instante da
+    consulta. Consultados aos 30 minutos de vida, eles falam dos minutos 15-30 -
+    e a mediana de "compradores_15min" deu 0 tanto para quem fez 2x quanto para
+    quem morreu, porque a essa altura ja tinha acabado.
+
+    **As janelas sao recortadas pelo CARIMBO DE TEMPO de cada vela, nunca pela
+    posicao dela na lista.** A Mobula devolve so os minutos que tiveram
+    negociacao, e nao uma vela por minuto: na primeira coleta, tokens de 30
+    minutos de vida voltaram com 1 ou 2 velas. Fatiar `velas[:5]` chamava de
+    "os 5 primeiros minutos" um pedaco que podia cobrir meia hora, e fazia
+    "minutos mudos" dar sempre zero - minuto sem negociacao nao vira vela, logo
+    nao havia o que contar. Mesmo erro de sempre: numero plausivel no lugar de
+    um erro.
     """
+    base_ms = inicio_ms if inicio_ms is not None else velas[0].get("time")
     base = velas[0].get("close") or velas[0].get("open")
-    saida = {"n_velas": len(velas)}
+    saida = {"versao": 2, "n_velas": len(velas)}
     for janela in (1, 3, 5):
-        pedaco = velas[:janela]
-        volumes = [(v.get("volume") or 0.0) for v in pedaco]
+        limite = (base_ms + janela * 60_000) if base_ms is not None else None
+        if limite is None:
+            pedaco = []
+        else:
+            pedaco = [v for v in velas if v.get("time") is not None and v["time"] < limite]
         fechamentos = [v.get("close") for v in pedaco if v.get("close")]
-        saida[f"vol_{janela}min_usd"] = sum(volumes)
-        saida[f"mudos_{janela}min"] = sum(1 for v in volumes if v <= 0)
+        minutos_negociados = {
+            int((v["time"] - base_ms) // 60_000) for v in pedaco if (v.get("volume") or 0) > 0
+        }
+        saida[f"vol_{janela}min_usd"] = sum((v.get("volume") or 0.0) for v in pedaco)
+        saida[f"negociados_{janela}min"] = len(minutos_negociados)
+        saida[f"mudos_{janela}min"] = max(0, janela - len(minutos_negociados))
         saida[f"mult_{janela}min"] = (max(fechamentos) / base) if (fechamentos and base) else None
     saida["preco_1a_vela_usd"] = base
+    # As velas cruas ficam guardadas: sao poucas, e sem elas qualquer conserto
+    # de conta como este precisaria gastar cota de novo para recalcular.
+    saida["velas"] = [
+        {"t": v.get("time"), "c": v.get("close"), "v": v.get("volume")}
+        for v in velas[: minutos + 5]
+    ]
     return saida
 
 
@@ -371,7 +394,11 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
                 except mobula.LimiteDeTaxa:
                     return tocadas
                 if velas:
-                    obs.sinais_iniciais = sinais_dos_primeiros_minutos(velas, int(idade_sinais))
+                    obs.sinais_iniciais = sinais_dos_primeiros_minutos(
+                        velas,
+                        int(idade_sinais),
+                        inicio_ms=int(nasceu.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                    )
                     obs.sinais_iniciais_em = agora
                     session.commit()
                     tocadas += 1

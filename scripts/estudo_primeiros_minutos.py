@@ -37,26 +37,40 @@ from backend.models import LaunchObservation, Token  # noqa: E402
 JANELAS = (1, 3, 5, 10, 15)
 
 
-def caminho_inicial(token: Token, minutos: int = 20) -> list[dict] | None:
-    """Candles de 1 minuto a partir do NASCIMENTO do contrato."""
+def nascimento_ms(token: Token) -> int | None:
     if token.launched_at is None:
         return None
-    desde = int(token.launched_at.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    return int(token.launched_at.replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def caminho_inicial(token: Token, minutos: int = 20) -> list[dict] | None:
+    """Candles de 1 minuto a partir do NASCIMENTO do contrato."""
+    desde = nascimento_ms(token)
+    if desde is None:
+        return None
     velas = mobula.ohlcv(
         token.chain, token.contract_address, period="1m", desde_ms=desde, quantidade=minutos + 5
     )
     return velas or None
 
 
-def medir(velas: list[dict]) -> dict:
+def medir(velas: list[dict], inicio_ms: int | None = None) -> dict:
+    """Janelas recortadas pelo CARIMBO DE TEMPO, nunca pela posição na lista.
+
+    A Mobula devolve só os minutos que tiveram negociação - não uma vela por
+    minuto. Fatiar `velas[:5]` chamaria de "5 primeiros minutos" um pedaço que
+    pode cobrir meia hora, e faria "minutos mudos" dar sempre zero.
+    """
+    base_ms = inicio_ms if inicio_ms is not None else velas[0].get("time")
     base = velas[0].get("close") or velas[0].get("open")
     saida = {}
     for janela in JANELAS:
-        pedaco = velas[:janela]
-        volumes = [(v.get("volume") or 0.0) for v in pedaco]
+        limite = base_ms + janela * 60_000 if base_ms is not None else None
+        pedaco = [v for v in velas if limite and v.get("time") is not None and v["time"] < limite]
         fechamentos = [v.get("close") for v in pedaco if v.get("close")]
-        saida[f"vol_{janela}"] = sum(volumes)
-        saida[f"mudos_{janela}"] = sum(1 for v in volumes if v <= 0)
+        negociados = {int((v["time"] - base_ms) // 60_000) for v in pedaco if (v.get("volume") or 0) > 0}
+        saida[f"vol_{janela}"] = sum((v.get("volume") or 0.0) for v in pedaco)
+        saida[f"mudos_{janela}"] = max(0, janela - len(negociados))
         saida[f"mult_{janela}"] = (max(fechamentos) / base) if (fechamentos and base) else 1.0
     return saida
 
@@ -142,7 +156,7 @@ def main() -> None:
                     time.sleep(args.pausa)
                 if not velas:
                     continue
-                m = medir(velas)
+                m = medir(velas, nascimento_ms(token))
                 m["symbol"] = token.symbol or token.contract_address[:10]
                 m["pico_mult"] = obs.pico_mult
                 resultados[rotulo].append(m)

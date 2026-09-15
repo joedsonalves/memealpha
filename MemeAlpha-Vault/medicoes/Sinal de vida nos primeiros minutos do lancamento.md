@@ -88,6 +88,29 @@ coleta passou a ser **feita ao vivo**, no próprio ciclo de observação:
 
 **Só vale a partir do próximo restart do runner** — o processo em execução tem o código antigo.
 
+## 3b. A segunda armadilha do mesmo instrumento: a vela esparsa
+
+A primeira coleta ao vivo gravou 15 retratos e eles pareciam certos — até eu olhar `n_velas`:
+**1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4, 5, 10** para tokens que já tinham 30 minutos de vida.
+
+**A Mobula devolve só os minutos que TIVERAM negociação, não uma vela por minuto.** Isso quebrava
+as duas contas de uma vez:
+
+- `velas[:5]` não é "os cinco primeiros minutos" — num token parado, essas cinco velas podem cobrir
+  meia hora. O volume vinha somando minutos 17 e 31 como se fossem os cinco primeiros.
+- **"minutos mudos" dava sempre zero**, e não podia dar outra coisa: minuto sem negociação não vira
+  vela, então não havia o que contar. Justamente a métrica que eu apontei como a mais barata para
+  separar vivo de morto.
+
+Corrigido recortando as janelas pelo **carimbo de tempo** de cada vela em relação ao nascimento, e
+contando minuto negociado como minuto distinto com volume > 0. Os 18 retratos da conta velha foram
+apagados, e cada retrato agora guarda as **velas cruas** — sem elas, um conserto de conta como este
+exigiria gastar cota de novo.
+
+É a sexta vez que este projeto leva o mesmo golpe: **fonte devolvendo resposta plausível em vez de
+erro**. Aqui não houve nem erro nem ausência — houve um formato (vela esparsa) que eu li como se
+fosse outro (vela por minuto).
+
 ## 4. O que já dá para decidir
 
 - O gatilho de entrada da categoria de lançamento deve ser **volume nos primeiros minutos**, não
