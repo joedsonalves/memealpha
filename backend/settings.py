@@ -118,6 +118,79 @@ DEFINICOES: list[Definicao] = [
               "Ligado: em projeto listado a tese é o projeto, não a baleia - a venda dela não fecha "
               "a posição. Desligado: a saída da baleia vale como em qualquer outro trade.", "Projeto listado"),
 
+    # --- Categoria: compra de lancamento (ADR 032) ---
+    # Esta categoria NAO herda nada do grupo "Venda (token comum)". Ela existe
+    # porque o alvo dela e outro: o FLYBRAIN fez +380.000% de ATH sem nunca
+    # entrar em CoinMarketCap, e a regra de projeto listado (patamar de +1000%
+    # com recuo de 50 pontos) fecharia um bicho desses no primeiro solavanco.
+    Definicao("lancamento_comprar", "bool", False, "Comprar lançamentos",
+              "Liga a compra da categoria de lançamento. DESLIGADO por padrão: medido em 909 "
+              "lançamentos com pico medido, o maior foi 15,21x e NENHUM chegou aos +3000% do "
+              "patamar - com a amostra que existe hoje, esta categoria compra bilhete de loteria. "
+              "A amostra é enviesada (91% da Pons V2, a fábrica que quase nunca produz token que "
+              "alguém queira comprar), então o número não condena a tese - mas ligar isto sem "
+              "stake pequeno é queimar banca.", "Compra (lançamento)"),
+    Definicao("lancamento_fonte", "str", "curada", "Fonte aceita",
+              "curada = só a lista que o próprio fomo.family monta; fabrica = a mangueira bruta "
+              "dos logs do launchpad; ambas = as duas. Medido na MESMA rede: a curada dobra a taxa "
+              "de ≥1,5x (4,6% → 14,4%).", "Compra (lançamento)"),
+    Definicao("lancamento_redes", "str", "", "Redes aceitas",
+              "Lista separada por vírgula (ex.: solana,robinhood). Vazio = todas as observadas. "
+              "Medido: na amostra curada, solana fez 47,1% de ≥1,5x contra 14,4% da robinhood - "
+              "com n=17, que é pouco para decidir.", "Compra (lançamento)"),
+    Definicao("lancamento_launchpads", "str", "", "Launchpads aceitos",
+              "Lista separada por vírgula, casada por trecho do nome (ex.: Long,NOXA). Vazio = "
+              "todos. Existe porque o cruzamento com as compras de baleia sugere que a fábrica "
+              "importa mais que a rede - mas está apoiado em 12 tokens com launchpad conhecido de "
+              "345 comprados por baleia, então é hipótese, não medida.", "Compra (lançamento)"),
+    Definicao("lancamento_idade_maxima_min", "float", 30.0, "Idade máxima na compra (min)",
+              "Não compra lançamento mais velho que isto. Medido: dos 76 que fizeram ≥1,5x, o pico "
+              "mediano foi aos 20 minutos e 57% já tinham topado antes dos 30. Entrar depois disso "
+              "é comprar o fim do movimento.", "Compra (lançamento)"),
+    Definicao("lancamento_min_holders", "int", 0, "Holders mínimos",
+              "0 desliga. É o critério que MAIS discrimina (quem fez 2x tinha 86 holders aos 30min; "
+              "quem não fez, 2) e ao mesmo tempo o que chega mais tarde - exigir holders empurra a "
+              "compra para depois do pico. Ligar isto e a idade máxima juntos, com valores "
+              "apertados, provavelmente zera as compras.", "Compra (lançamento)"),
+    Definicao("lancamento_stake_usd", "float", 1.0, "Stake por lançamento (US$)",
+              "Valor FIXO em dólar, exclusivo desta categoria - não é % da banca. É aposta de "
+              "loteria: muitas entradas pequenas e iguais, porque o retorno vem de 1 em mil. "
+              "Atenção ao atrito: com gás de $0,05 por perna mais 1% de DEX, um stake de $1 "
+              "precisa subir ~11% só para empatar.", "Compra (lançamento)"),
+    Definicao("lancamento_max_posicoes", "int", 10, "Máximo de posições de lançamento",
+              "Trava de risco só desta categoria, contada separada do teto geral. 0 desliga.", "Compra (lançamento)"),
+    Definicao("lancamento_max_por_dia", "int", 20, "Máximo de compras por dia",
+              "Teto diário de entradas novas. Nascem ~1.400 lançamentos por dia; sem isto a banca "
+              "vira pó em horas. 0 desliga.", "Compra (lançamento)"),
+    Definicao("lancamento_scam_gate_bloqueia", "bool", True, "Scam Gate bloqueia a compra",
+              "A checagem anti-scam SEMPRE roda e sempre fica registrada - isso é regra do projeto. "
+              "Este campo decide só o que fazer com o veredito BLOCKED. Ligado (padrão) é o "
+              "comportamento honesto; saiba que lançamento com poucas horas cai em "
+              "INSUFFICIENT_HISTORY (vira SUSPECT, que não bloqueia) e que, quando o histórico "
+              "existe, o top 10 de um token recém-nascido concentra ~100% do supply - o que é "
+              "estrutural da fábrica, não sinal de fraude.", "Compra (lançamento)"),
+
+    # --- Categoria: venda do lancamento (a regra dos +3000%) ---
+    Definicao("lancamento_patamar_pct", "pct", 30.0, "Patamar antes de proteger (%)",
+              "Até aqui NADA fecha a posição: nem trailing, nem take-profit, nem saída de baleia. "
+              "3000 = +3000% (31x). O número é do usuário e mira o caso FLYBRAIN, que fez +380.000% "
+              "de ATH sem entrar em CoinMarketCap.", "Venda (lançamento)"),
+    Definicao("lancamento_devolucao_pct", "pct", 0.50, "Devolução tolerada do excedente (%)",
+              "Depois do patamar, fecha quando o ganho devolver esta fatia do que foi ganho ACIMA "
+              "do patamar. Ex. com patamar 3000 e devolução 50%: pico em +5000% fecha em +4000%; "
+              "pico em +10000% fecha em +6500%. Note que em PREÇO a folga cresce com o movimento "
+              "(-19,6% no primeiro caso, -34,7% no segundo) - é o oposto do recuo em pontos do "
+              "projeto listado, e foi escolha explícita.", "Venda (lançamento)"),
+    Definicao("lancamento_stop_loss_pct", "pct", 0.0, "Stop-loss do lançamento (%)",
+              "0 = desligado, que é a regra como foi enunciada. Saiba o que isso significa: como o "
+              "patamar quase nunca é atingido, sem stop-loss e sem time-stop a posição de "
+              "lançamento não tem NENHUMA saída - ela fica aberta até o token virar pó.", "Venda (lançamento)"),
+    Definicao("lancamento_time_stop_horas", "float", 0.0, "Time-stop do lançamento (horas)",
+              "0 = desligado. Se ligado, fecha a posição depois deste tempo independente de preço. "
+              "Medido: o lançamento mediano da Pons V2 tem 1,4 hora de negociação e depois "
+              "simplesmente para de existir - mas o FLYBRAIN só fez o topo na 7,9ª hora, e com "
+              "candles de 1 minuto ainda havia 273x pela frente uma hora depois do lançamento.", "Venda (lançamento)"),
+
     # --- Banca ---
     Definicao("banca_inicial_usd", "float", float(config.FICTITIOUS_STARTING_CASH_USD), "Banca inicial (US$)",
               "Valor usado quando a banca é zerada. Não altera o caixa atual sozinho.", "Banca"),

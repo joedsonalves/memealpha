@@ -131,6 +131,46 @@ def verificar(session: Session) -> list[dict]:
                 f"90% fica em carteira indefinidamente.",
             )
 
+    # --- categoria de lancamento (ADR 032) ---
+    if v["lancamento_comprar"]:
+        stake = v["lancamento_stake_usd"]
+        atrito = (2 * v["gas_usd_por_transacao"] / stake + 2 * config.SIMULATED_FEE_PCT) if stake > 0 else 0
+        if atrito >= 0.05:
+            aviso(
+                "atencao",
+                "Atrito alto no stake de lançamento",
+                f"com stake de ${stake:,.2f}, o gás nas duas pernas mais {config.SIMULATED_FEE_PCT:.1%} "
+                f"de DEX em cada uma somam {atrito:.1%} - é o que o lançamento precisa subir só para "
+                f"empatar. Stake maior dilui o gás, mas aumenta o que se perde por bilhete.",
+            )
+        if v["lancamento_stop_loss_pct"] == 0 and v["lancamento_time_stop_horas"] == 0:
+            aviso(
+                "erro",
+                "Posição de lançamento sem saída nenhuma abaixo do patamar",
+                f"sem stop-loss e sem time-stop, só o patamar de +{v['lancamento_patamar_pct']:.0%} "
+                f"fecha uma posição desta categoria. Medido: de 909 lançamentos com pico medido, "
+                f"NENHUM chegou a 31x - na prática a posição fica aberta até o token virar pó. É a "
+                f"regra como foi enunciada; ligar um dos dois é a forma de limitar a perda.",
+            )
+        if v["lancamento_min_holders"] > 0 and 0 < v["lancamento_idade_maxima_min"] <= 30:
+            aviso(
+                "atencao",
+                "Holders mínimos + idade máxima curta quase zeram as compras",
+                f"o retrato com holders só é tirado aos {v['observacao_metricas_minutos']:g} minutos, "
+                f"e o filtro de idade corta em {v['lancamento_idade_maxima_min']:g}. Enquanto o "
+                f"retrato não existe, o candidato é descartado por 'holders desconhecidos' - os dois "
+                f"filtros juntos se cancelam.",
+            )
+        if v["lancamento_scam_gate_bloqueia"]:
+            aviso(
+                "nota",
+                "Scam Gate pode barrar lançamento por concentração estrutural",
+                f"acima de {config.SCAM_GATE_MIN_TOKEN_AGE_HOURS}h de vida o gate lê holders de "
+                f"verdade, e token recém-nascido tem o top 10 com ~100% do supply - o que é como a "
+                f"fábrica emite, não sinal de fraude. A checagem roda e fica registrada de qualquer "
+                f"jeito; este campo decide só se o BLOCKED impede a compra.",
+            )
+
     # --- pesquisa ---
     if not v["pesquisa_portfolio_ativa"] and not v["pesquisa_sniping_ativa"]:
         aviso(

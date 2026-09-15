@@ -29,7 +29,7 @@ from backend import config  # noqa: E402
 config.DATABASE_URL = f"sqlite:///{_TMP}"
 config.DB_PATH = _TMP
 
-from backend import settings, simulation  # noqa: E402
+from backend import lancamento, settings, simulation  # noqa: E402
 from backend.db import get_session, init_db  # noqa: E402
 from backend.models import Token  # noqa: E402
 
@@ -71,6 +71,46 @@ def vender(session, token: Token, preco: float, motivo: str):
         return None
     print(f"  [{token.symbol}] vendeu por ${trade.size_usd:,.2f} -> PnL ${trade.pnl_usd:+,.2f} ({motivo})")
     return trade
+
+
+def comprar_lancamento(session, simbolo: str, preco: float):
+    """Entrada da categoria de lancamento: stake FIXO, sem % da banca."""
+    token = _token(session, simbolo)
+    trade = simulation.execute_simulated_buy(
+        session, token, price_usd=preco, liquidity_usd=LIQUIDEZ,
+        reason="cenario de lancamento", categoria=lancamento.CATEGORIA,
+        size_usd_fixo=settings.get(session, "lancamento_stake_usd"),
+    )
+    if trade is None:
+        print(f"  [{simbolo}] NAO COMPROU - sem caixa para o stake de lancamento")
+        return None, token
+    print(f"  [{simbolo}] comprou ${trade.size_usd:,.2f} @ ${trade.fill_price_usd:.8f} (gas ${trade.gas_usd:.2f})")
+    return trade, token
+
+
+def caminhar(session, token: Token, precos: list[float]) -> None:
+    """Passa o preco por um caminho e aplica a regra dos +3000% em cada passo -
+    o mesmo que o runner faz a cada ciclo, sem esperar o ciclo."""
+    posicao = simulation.get_open_position(session, token.id, lancamento.CATEGORIA)
+    if posicao is None:
+        return
+    entrada = posicao.avg_entry_price_usd
+    for preco in precos:
+        if preco > (posicao.peak_price_usd or 0.0):
+            posicao.peak_price_usd = preco
+            session.commit()
+        pico = posicao.peak_price_usd or entrada
+        motivo = lancamento.motivo_de_saida(session, posicao, preco, pico)
+        print(f"    preco {preco / entrada:>7,.1f}x   pico {pico / entrada:>7,.1f}x   -> {motivo or 'segura'}")
+        if motivo:
+            trade = simulation.execute_simulated_sell(
+                session, token, price_usd=preco, liquidity_usd=LIQUIDEZ,
+                reason=motivo, categoria=lancamento.CATEGORIA,
+            )
+            if trade:
+                print(f"  [{token.symbol}] vendeu por ${trade.size_usd:,.2f} -> PnL ${trade.pnl_usd:+,.2f}")
+            return
+    print(f"  [{token.symbol}] SEGUE ABERTA - nada nesta categoria fechou a posicao")
 
 
 def main() -> None:
@@ -135,6 +175,28 @@ def main() -> None:
                   f"{gas * 2 / entrada:.1%} do trade, só de rede")
             print(f"    + taxa de DEX {config.SIMULATED_FEE_PCT:.1%} em cada perna = "
                   f"{(gas * 2 / entrada) + 2 * config.SIMULATED_FEE_PCT:.1%} de atrito total")
+        print("")
+        print("8) Categoria de LANCAMENTO (ADR 032): segura ate +3000%, depois devolve metade do excedente")
+        patamar = settings.get(session, "lancamento_patamar_pct")
+        devolve = settings.get(session, "lancamento_devolucao_pct")
+        stake_l = settings.get(session, "lancamento_stake_usd")
+        print(f"   stake fixo ${stake_l:,.2f} | patamar +{patamar:.0%} | devolve {devolve:.0%} do excedente | "
+              f"stop-loss {settings.get(session, 'lancamento_stop_loss_pct'):.0%} | "
+              f"time-stop {settings.get(session, 'lancamento_time_stop_horas'):g}h")
+
+        print("")
+        print("   8a) O bicho raro: sobe a 51x e volta a 41x")
+        t8a, tok8a = comprar_lancamento(session, "FLYB", 0.000001)
+        if t8a:
+            caminhar(session, tok8a, [0.000002, 0.00002, 0.000051, 0.000045, 0.000041])
+
+        print("")
+        print("   8b) O caso de 999 em 1000: sobe um pouco e morre")
+        t8b, tok8b = comprar_lancamento(session, "MORTO", 0.000001)
+        if t8b:
+            caminhar(session, tok8b, [0.0000012, 0.0000008, 0.0000002, 0.00000005])
+        _linha(session, "depois dos dois lancamentos")
+
     finally:
         session.close()
         print(f"\n(banco temporário: {_TMP})")

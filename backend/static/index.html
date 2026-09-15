@@ -682,9 +682,10 @@ function renderPositions(positions) {
     return;
   }
   document.getElementById('positions-table').innerHTML = `<table>
-    <tr><th>Token</th><th>Custo</th><th>Entrada</th><th>Agora</th><th>Variação</th><th>PnL aberto</th><th>Baleias do sinal</th><th>Desde</th></tr>
+    <tr><th>Token</th><th>Categoria</th><th>Custo</th><th>Entrada</th><th>Agora</th><th>Variação</th><th>PnL aberto</th><th>Baleias do sinal</th><th>Desde</th></tr>
     ${positions.map(p => `<tr>
       <td>${esc(p.token.symbol || p.token.contract_address.slice(0, 10))}${botoesToken(p.token)}</td>
+      <td><span class="mono-dim">${p.categoria === 'lancamento' ? 'lançamento' : esc(p.categoria || 'baleias')}</span></td>
       <td>${fmtUsd(p.custo_usd)}</td>
       <td>${fmtPrice(p.avg_entry_price_usd)}</td>
       <td>${fmtPrice(p.preco_atual_usd)}<br><span class="mono-dim" style="font-size:10px;">${esc(idadeDoPreco(p.preco_atual_ts))}</span></td>

@@ -24,7 +24,9 @@ from . import (
     config,
     config_versioning,
     fomo_client,
+    lancamento,
     launchpad,
+    mobula,
     scam_gate,
     session_login,
     settings,
@@ -430,8 +432,12 @@ def check_exits(session, ctx) -> None:
       e o recuo em pontos, mais a saida da baleia se
       `listado_ignora_saida_de_baleia` estiver desligado. Ver ADR 029.
 
-    Hoje existe uma categoria de trade so (`simulation.CATEGORIA`), entao
-    "token comum" e tudo que nao for projeto listado.
+    - **Lancamento** (`category == "lancamento"`, ADR 032): manda o grupo
+      "Venda (lancamento)". Nada dos outros dois grupos se aplica - segura ate
+      o patamar de +3000% e so entao protege, devolvendo metade do excedente.
+      A saida da baleia nao existe aqui: ninguem entrou por causa de baleia.
+
+    "Token comum" e o que nao for nenhum dos outros dois.
     """
     abertas = session.query(Position).filter(Position.closed_at.is_(None)).all()
     if not abertas:
@@ -447,9 +453,46 @@ def check_exits(session, ctx) -> None:
     agora = utcnow()
 
     categoria_listado = settings.get(session, "listado_categoria_ativa")
+    # quando a cota da Mobula estoura, as posicoes de lancamento deste ciclo
+    # sao adiadas em bloco - nao adianta tentar uma a uma.
+    sem_cota_mobula = False
 
     for position in abertas:
         token = session.query(Token).filter_by(id=position.token_id).one()
+
+        # Lancamento tem regime proprio e preco lido de outra fonte (a Mobula):
+        # token de minutos de vida muitas vezes ainda nao existe na pagina do
+        # fomo.family, que e de onde o resto do runner le preco.
+        if position.category == lancamento.CATEGORIA:
+            if sem_cota_mobula:
+                continue
+            try:
+                price, liquidez = lancamento.preco_atual(session, token)
+            except mobula.LimiteDeTaxa:
+                # nao encerra nem decide nada: "nao consegui ler o preco" nao
+                # pode virar "o preco nao mexeu". As posicoes de lancamento
+                # ficam para o proximo ciclo; as de baleia seguem, porque leem
+                # preco de outra fonte.
+                _log("  [lancamento] cota da Mobula estourada - adio as saidas de lancamento deste ciclo.")
+                sem_cota_mobula = True
+                continue
+            if not price:
+                continue
+            pico_anterior = position.peak_price_usd or position.avg_entry_price_usd
+            if price > pico_anterior:
+                position.peak_price_usd = price
+                session.commit()
+            pico = position.peak_price_usd or position.avg_entry_price_usd
+            motivo = lancamento.motivo_de_saida(session, position, price, pico)
+            if motivo is None:
+                continue
+            trade = simulation.execute_simulated_sell(
+                session, token, price_usd=price, liquidity_usd=liquidez,
+                reason=f"Saida por {motivo}", categoria=lancamento.CATEGORIA,
+            )
+            if trade:
+                _log(f"  VENDA simulada de lancamento {token.symbol} ({motivo}): pnl=${trade.pnl_usd:.2f}")
+            continue
 
         # Projeto listado joga outro jogo: segura ate o patamar, sem
         # trailing/take/time-stop, e so depois protege. Ver ADR 029.
@@ -619,6 +662,12 @@ def run_cycle() -> None:
             processar_sinais(session, ctx)
             # observacao de lancamentos: coleta evidencia, nunca compra
             launchpad.rodar_observacao(session, ctx, log=_log)
+            # compra de lancamento (ADR 032): roda DEPOIS da observacao, que e
+            # quem registra os tokens novos deste ciclo - senao o candidato
+            # mais fresco so seria visto no ciclo seguinte, com 5 minutos a
+            # mais de idade. Vem desligada por padrao.
+            if not kill_switch_active():
+                lancamento.comprar(session, ctx, log=_log)
             rodar_pesquisas_automaticas(session)
 
         _log("Ciclo concluido.")
