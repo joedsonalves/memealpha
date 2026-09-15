@@ -197,6 +197,8 @@ def observar_lancamento(session: Session, token: Token, fonte: str = "fabrica") 
     if ja is not None:
         return ja
 
+    # LimiteDeTaxa sobe de proposito: quem chama precisa saber que a cota
+    # acabou, e nao registrar o token como "a Mobula ainda nao conhece".
     d = mobula.detalhes(token.chain, token.contract_address)
     if not d:
         return None
@@ -285,7 +287,14 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
 
         # 1) segundo retrato, quando as metricas ja se formaram
         if obs.metricas_maduras is None and idade_h * 60 >= idade_metricas:
-            d = mobula.detalhes(token.chain, token.contract_address)
+            try:
+                d = mobula.detalhes(token.chain, token.contract_address)
+            except mobula.LimiteDeTaxa:
+                # a cota acabou: PARA o lote. Insistir so queima tentativa, e
+                # gravar o que nao veio seria inventar retrato vazio. As
+                # observacoes ficam abertas e o proximo ciclo pega de onde
+                # parou - "nao consegui ler" nunca vira "nao tem".
+                return tocadas
             if d:
                 obs.metricas_maduras = {
                     "bundlers_count": d.get("bundlersCount"),
@@ -310,13 +319,18 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
 
         # 2) maturidade: uma chamada de candles resolve o caminho inteiro
         if idade_h >= maturar_horas:
-            candles = mobula.ohlcv(
-                token.chain,
-                token.contract_address,
-                period="5m",
-                desde_ms=int(obs.descoberto_em.replace(tzinfo=timezone.utc).timestamp() * 1000),
-                quantidade=int(maturar_horas * 12) + 24,
-            )
+            try:
+                candles = mobula.ohlcv(
+                    token.chain,
+                    token.contract_address,
+                    period="5m",
+                    desde_ms=int(obs.descoberto_em.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                    quantidade=int(maturar_horas * 12) + 24,
+                )
+            except mobula.LimiteDeTaxa:
+                # nao encerra a observacao: sem candles, encerrar gravaria
+                # "sem resultado" num token que so nao pode ser lido agora.
+                return tocadas
             fechamentos = [c for c in candles if c.get("close")]
             if fechamentos and obs.preco_inicial_usd:
                 pico = max(fechamentos, key=lambda c: c["close"])
@@ -408,6 +422,9 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
             continue
         try:
             obs = observar_lancamento(session, token, fonte=fonte)
+        except mobula.LimiteDeTaxa:
+            log("  [observacao] cota da Mobula estourada - paro de registrar neste ciclo.")
+            break
         except Exception:
             continue
         if obs is not None:

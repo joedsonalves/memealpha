@@ -141,7 +141,17 @@ def main() -> None:
 
         resultados = []
         for token in tokens:
-            r = estudar(session, token, args.periodo, args.quantidade, valor_minimo, top_n)
+            # Cota estourada PARA o estudo. Continuar imprimiria "sem dado"
+            # para token que tem dado, e um estudo assim mente com cara de
+            # resultado - foi o que aconteceu em 15/09 numa medicao de
+            # lancamento, com 138 de 200 tokens falsamente vazios.
+            try:
+                r = estudar(session, token, args.periodo, args.quantidade, valor_minimo, top_n)
+            except mobula.LimiteDeTaxa as exc:
+                print(f"\nPAREI: {exc}")
+                print("A cota por minuto acabou. Espere alguns minutos e rode de novo -")
+                print("o que ja saiu acima vale; o que falta NAO e 'sem dado'.")
+                break
             if r is None:
                 print(f"{(token.symbol or '?'):<14} {'-':<12} {'sem dado':>13}")
                 continue
