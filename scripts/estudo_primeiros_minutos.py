@@ -61,14 +61,20 @@ def medir(velas: list[dict], inicio_ms: int | None = None) -> dict:
     minuto. Fatiar `velas[:5]` chamaria de "5 primeiros minutos" um pedaço que
     pode cobrir meia hora, e faria "minutos mudos" dar sempre zero.
     """
-    base_ms = inicio_ms if inicio_ms is not None else velas[0].get("time")
+    # vela da Mobula e balde alinhado ao minuto - ancora no balde do
+    # nascimento, senao a vela do proprio nascimento cai no indice -1
+    referencia = inicio_ms if inicio_ms is not None else velas[0].get("time")
+    base_ms = (referencia // 60_000) * 60_000 if referencia is not None else None
     base = velas[0].get("close") or velas[0].get("open")
     saida = {}
     for janela in JANELAS:
         limite = base_ms + janela * 60_000 if base_ms is not None else None
         pedaco = [v for v in velas if limite and v.get("time") is not None and v["time"] < limite]
         fechamentos = [v.get("close") for v in pedaco if v.get("close")]
-        negociados = {int((v["time"] - base_ms) // 60_000) for v in pedaco if (v.get("volume") or 0) > 0}
+        negociados = {
+            i for i in ({int((v["time"] - base_ms) // 60_000) for v in pedaco if (v.get("volume") or 0) > 0})
+            if 0 <= i < janela
+        }
         saida[f"vol_{janela}"] = sum((v.get("volume") or 0.0) for v in pedaco)
         saida[f"mudos_{janela}"] = max(0, janela - len(negociados))
         saida[f"mult_{janela}"] = (max(fechamentos) / base) if (fechamentos and base) else 1.0

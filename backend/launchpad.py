@@ -266,7 +266,13 @@ def sinais_dos_primeiros_minutos(velas: list[dict], minutos: int = 5, inicio_ms:
     nao havia o que contar. Mesmo erro de sempre: numero plausivel no lugar de
     um erro.
     """
-    base_ms = inicio_ms if inicio_ms is not None else velas[0].get("time")
+    # A vela da Mobula e um BALDE alinhado ao minuto: um token que nasce no
+    # segundo 38 tem a vela do proprio nascimento comecando 38s ANTES dele.
+    # Ancorar no instante exato do nascimento jogava essa vela para o indice
+    # -1 e fazia "negociados" passar do tamanho da janela (6 de 5). O minuto
+    # zero e o balde em que o contrato nasceu, nao o segundo em que nasceu.
+    referencia = inicio_ms if inicio_ms is not None else velas[0].get("time")
+    base_ms = (referencia // 60_000) * 60_000 if referencia is not None else None
     base = velas[0].get("close") or velas[0].get("open")
     saida = {"versao": 2, "n_velas": len(velas)}
     for janela in (1, 3, 5):
@@ -276,9 +282,11 @@ def sinais_dos_primeiros_minutos(velas: list[dict], minutos: int = 5, inicio_ms:
         else:
             pedaco = [v for v in velas if v.get("time") is not None and v["time"] < limite]
         fechamentos = [v.get("close") for v in pedaco if v.get("close")]
-        minutos_negociados = {
+        indices = {
             int((v["time"] - base_ms) // 60_000) for v in pedaco if (v.get("volume") or 0) > 0
         }
+        # so conta minuto DENTRO da janela: fora dela nao e "negociado aqui"
+        minutos_negociados = {i for i in indices if 0 <= i < janela}
         saida[f"vol_{janela}min_usd"] = sum((v.get("volume") or 0.0) for v in pedaco)
         saida[f"negociados_{janela}min"] = len(minutos_negociados)
         saida[f"mudos_{janela}min"] = max(0, janela - len(minutos_negociados))
