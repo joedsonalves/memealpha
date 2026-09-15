@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 
 from . import (
+    blockscout,
     claude_research,
     coerencia,
     config,
@@ -35,6 +36,7 @@ from .models import (
     ScamCheck,
     SnipeTarget,
     Token,
+    TokenSnapshot,
     Trade,
     Wallet,
     WalletAction,
@@ -50,12 +52,50 @@ def _startup():
     init_db()
 
 
+# Onde olhar o token FORA do bot. O slug da DexScreener bate com o nosso
+# `chain` em tudo menos na BNB Chain, que la se chama "bsc" - e ela cobre ate a
+# Robinhood Chain, entao um link so serve as cinco redes que aparecem aqui.
+DEXSCREENER_SLUG = {"bnb": "bsc"}
+EXPLORER_URL = {
+    "solana": "https://solscan.io/token/{addr}",
+    "robinhood": blockscout.ROBINHOOD + "/token/{addr}",
+    "bnb": "https://bscscan.com/token/{addr}",
+    "base": "https://basescan.org/token/{addr}",
+    "ethereum": "https://etherscan.io/token/{addr}",
+}
+
+
 def _token_label(token: Token) -> dict:
+    addr = token.contract_address
+    explorer = EXPLORER_URL.get(token.chain)
     return {
         "chain": token.chain,
-        "contract_address": token.contract_address,
+        "contract_address": addr,
         "symbol": token.symbol,
+        # o grafico e o explorer do token, prontos pro botao do dashboard: a
+        # regra de nunca identificar token por ticker vale pro link tambem -
+        # tudo aqui e montado a partir do ENDERECO.
+        "chart_url": f"https://dexscreener.com/{DEXSCREENER_SLUG.get(token.chain, token.chain)}/{addr}",
+        "explorer_url": explorer.format(addr=addr) if explorer else None,
+        "fomo_url": f"{config.FOMO_BASE_URL}/tokens/{token.chain}/{addr}",
     }
+
+
+def _ultimo_preco(session, token_id: int) -> tuple[float | None, str | None]:
+    """Preco mais recente que o bot JA VIU (snapshot do ultimo ciclo), com a
+    hora em que viu. A API so le o banco - quem vai na rede buscar preco e o
+    runner, a cada ciclo, pra checar saida das posicoes abertas. Devolver a
+    hora junto e o que deixa o dashboard dizer "de 3 min atras" em vez de
+    fingir que e cotacao ao vivo."""
+    snap = (
+        session.query(TokenSnapshot)
+        .filter(TokenSnapshot.token_id == token_id, TokenSnapshot.price_usd.isnot(None))
+        .order_by(TokenSnapshot.ts.desc())
+        .first()
+    )
+    if snap is None:
+        return None, None
+    return snap.price_usd, snap.ts.isoformat()
 
 
 @app.get("/api/state")
@@ -128,6 +168,8 @@ def get_trades(limit: int = 50):
                     "side": t.side,
                     "size_usd": t.size_usd,
                     "fill_price_usd": t.fill_price_usd,
+                    "modeled_slippage_pct": t.modeled_slippage_pct,
+                    "gas_usd": t.gas_usd,
                     "pnl_usd": t.pnl_usd,
                     "reason": t.reason,
                     "token": _token_label(token),
@@ -161,11 +203,24 @@ def get_positions():
                 w.handle
                 for w in session.query(Wallet).filter(Wallet.id.in_(p.signal_wallet_ids or [])).all()
             ]
+            custo = p.quantity * p.avg_entry_price_usd
+            preco, preco_ts = _ultimo_preco(session, p.token_id)
+            # O PnL aberto conta o gas JA PAGO na entrada, senao a posicao
+            # parece melhor no dashboard do que vai ser quando fechar.
+            valor = p.quantity * preco if preco else None
+            pico = p.peak_price_usd or p.avg_entry_price_usd
             out.append(
                 {
                     "quantity": p.quantity,
                     "avg_entry_price_usd": p.avg_entry_price_usd,
-                    "custo_usd": p.quantity * p.avg_entry_price_usd,
+                    "custo_usd": custo,
+                    "preco_atual_usd": preco,
+                    "preco_atual_ts": preco_ts,
+                    "variacao_pct": (preco - p.avg_entry_price_usd) / p.avg_entry_price_usd if preco else None,
+                    "valor_atual_usd": valor,
+                    "pnl_aberto_usd": (valor - custo - (p.gas_acumulado_usd or 0.0)) if valor is not None else None,
+                    "peak_price_usd": pico,
+                    "queda_do_pico_pct": (preco - pico) / pico if preco and pico else None,
                     "opened_at": p.opened_at.isoformat(),
                     "token": _token_label(token),
                     "baleias": handles,

@@ -238,6 +238,27 @@
   .feed-detail { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--panel-border); font-size: 11.5px; color: var(--dim); }
   .feed-detail b { color: var(--text); }
 
+  /* --- Botoes por token (contrato e grafico) e variacao ao vivo --- */
+  .tok-btns { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+  .tok-btn {
+    font-family: inherit;
+    font-size: 10px;
+    letter-spacing: 0.5px;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+    text-decoration: none;
+    color: var(--dim);
+    border: 1px solid var(--panel-border);
+    background: var(--overlay-subtle);
+  }
+  .tok-btn:hover { color: var(--cyan); border-color: var(--cyan); }
+  .tok-btn.copiado { color: var(--green); border-color: var(--green); }
+  .var-up { color: var(--green); }
+  .var-down { color: var(--red); }
+  .var-flat { color: var(--dim); }
+
   /* --- Configuracao editavel --- */
   .cfg-grupo { margin-bottom: 14px; }
   .cfg-grupo h3 { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--cyan); margin: 0 0 8px 0; }
@@ -371,6 +392,45 @@ const fmtPrice = (v) => v == null ? '--' : '$' + Number(v).toLocaleString('en-US
 const fmtPct = (v) => v == null ? '--' : (Number(v) * 100).toFixed(1) + '%';
 const fmtTime = (iso) => new Date(iso + 'Z').toLocaleString('pt-BR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtVar = (v) => v == null ? '--' : (v > 0 ? '+' : '') + (Number(v) * 100).toFixed(1) + '%';
+const classeVar = (v) => v == null ? 'var-flat' : (v > 0.0005 ? 'var-up' : (v < -0.0005 ? 'var-down' : 'var-flat'));
+// "de quanto tempo atras e esse preco": a API devolve o ultimo snapshot que o
+// runner tirou, nao cotacao ao vivo - esconder isso seria mentir na tela.
+function idadeDoPreco(iso) {
+  if (!iso) return '';
+  const min = Math.round((Date.now() - new Date(iso + 'Z').getTime()) / 60000);
+  if (min < 1) return 'agora';
+  if (min < 60) return `${min}min atrás`;
+  const h = Math.floor(min / 60);
+  return h < 24 ? `${h}h atrás` : `${Math.floor(h / 24)}d atrás`;
+}
+
+/* Contrato e grafico do token, do jeito que a regra do projeto manda: os dois
+   links saem do ENDERECO, nunca do ticker. O clique para de subir porque o
+   item do feed inteiro e clicavel (abre o detalhe). */
+function botoesToken(token) {
+  const addr = esc(token.contract_address);
+  return `<span class="tok-btns" onclick="event.stopPropagation()">
+    <button class="tok-btn" title="Copiar contrato: ${addr}" onclick="copiarCA('${addr}', this)">⧉ CA</button>
+    <a class="tok-btn" href="${esc(token.chart_url)}" target="_blank" rel="noopener"
+       title="Gráfico do preço na DexScreener">📈 gráfico</a>
+  </span>`;
+}
+
+async function copiarCA(addr, el) {
+  const original = el.textContent;
+  try {
+    await navigator.clipboard.writeText(addr);
+  } catch (e) {
+    // clipboard exige contexto seguro; o fallback da certo em http://localhost
+    const ta = document.createElement('textarea');
+    ta.value = addr; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  el.textContent = '✓ copiado';
+  el.classList.add('copiado');
+  setTimeout(() => { el.textContent = original; el.classList.remove('copiado'); }, 1400);
+}
 
 let killSwitchState = false;
 let loginWindowOpen = false;
@@ -568,6 +628,11 @@ function renderTiles(state) {
 
 function abrirTrade(id) { tradeAberto = tradeAberto === id ? null : id; renderTrades(window._trades || []); }
 
+/* Preco de agora por contrato, vindo de /api/positions. So existe pra token
+   com posicao ABERTA - fechada ja tem o PnL realizado, que e o numero certo
+   pra ela. Preenchido antes de renderTrades no refresh. */
+let precoAberto = {};
+
 function renderTrades(trades) {
   window._trades = trades;
   document.getElementById('trades-count').textContent = trades.length ? `${trades.length} recentes` : '';
@@ -578,16 +643,26 @@ function renderTrades(trades) {
   document.getElementById('trades-feed').innerHTML = trades.map(t => {
     const novo = !firstTradesLoad && !seenTradeIds.has(t.id);
     const b = t.baseline;
+    const aberta = precoAberto[t.token.contract_address];
+    // variacao do preço de agora contra o preço DESTE fill (nao contra o preço
+    // médio da posição): é o que responde "e a compra que eu fiz, como está?".
+    const variacao = aberta && aberta.preco ? (aberta.preco - t.fill_price_usd) / t.fill_price_usd : null;
     return `
     <div class="feed-item ${t.side} ${novo ? 'new' : ''}" onclick="abrirTrade(${t.id})">
       <div class="feed-item-top">
         <div><b>${t.side === 'buy' ? 'COMPRA' : 'VENDA'}</b> ${esc(t.token.symbol || t.token.contract_address.slice(0, 10))}
-          · ${fmtUsd(t.size_usd)} @ ${fmtPrice(t.fill_price_usd)}</div>
+          · ${fmtUsd(t.size_usd)} @ ${fmtPrice(t.fill_price_usd)}${botoesToken(t.token)}
+          ${variacao != null ? `<br><span class="mono-dim">agora ${fmtPrice(aberta.preco)}</span>
+            <span class="${classeVar(variacao)}">${fmtVar(variacao)}</span>
+            <span class="mono-dim">· ${esc(idadeDoPreco(aberta.ts))}</span>` : ''}</div>
         <div class="mono-dim">${t.pnl_usd != null ? fmtUsd(t.pnl_usd) + ' · ' : ''}${fmtTime(t.ts_fill)}</div>
       </div>
       ${tradeAberto === t.id ? `<div class="feed-detail">
         <b>Motivo:</b> ${esc(t.reason || '--')}<br>
-        <b>Slippage modelado:</b> ${fmtPct(t.modeled_slippage_pct)} · <b>Config:</b> ${esc(t.config_version || '--')}
+        <b>Contrato:</b> ${esc(t.token.contract_address)} <span class="mono-dim">(${esc(t.token.chain)})</span>
+        ${t.token.explorer_url ? ` · <a class="tok-btn" href="${esc(t.token.explorer_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">explorer</a>` : ''}
+        <a class="tok-btn" href="${esc(t.token.fomo_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">fomo.family</a><br>
+        <b>Slippage modelado:</b> ${fmtPct(t.modeled_slippage_pct)} · <b>Gas:</b> ${fmtUsd(t.gas_usd)} · <b>Config:</b> ${esc(t.config_version || '--')}
         ${b ? `<br><b>Baseline:</b> buy-and-hold ${b.buyhold_pnl_pct?.toFixed(1)}% · cesta aleatória ${b.random_basket_pnl_pct?.toFixed(1)}% (n=${b.random_basket_n}, ${b.window_hours?.toFixed(1)}h)` : ''}
       </div>` : ''}
     </div>`;
@@ -597,16 +672,25 @@ function renderTrades(trades) {
 }
 
 function renderPositions(positions) {
+  // o feed de trades lê daqui pra mostrar a variação de cada compra ainda aberta
+  precoAberto = {};
+  positions.forEach(p => {
+    precoAberto[p.token.contract_address] = {preco: p.preco_atual_usd, ts: p.preco_atual_ts};
+  });
   if (!positions.length) {
     document.getElementById('positions-table').innerHTML = '<div class="empty">nenhuma posição aberta</div>';
     return;
   }
   document.getElementById('positions-table').innerHTML = `<table>
-    <tr><th>Token</th><th>Custo</th><th>Entrada</th><th>Baleias do sinal</th><th>Desde</th></tr>
+    <tr><th>Token</th><th>Custo</th><th>Entrada</th><th>Agora</th><th>Variação</th><th>PnL aberto</th><th>Baleias do sinal</th><th>Desde</th></tr>
     ${positions.map(p => `<tr>
-      <td>${esc(p.token.symbol || p.token.contract_address.slice(0, 10))}</td>
+      <td>${esc(p.token.symbol || p.token.contract_address.slice(0, 10))}${botoesToken(p.token)}</td>
       <td>${fmtUsd(p.custo_usd)}</td>
       <td>${fmtPrice(p.avg_entry_price_usd)}</td>
+      <td>${fmtPrice(p.preco_atual_usd)}<br><span class="mono-dim" style="font-size:10px;">${esc(idadeDoPreco(p.preco_atual_ts))}</span></td>
+      <td class="${classeVar(p.variacao_pct)}">${fmtVar(p.variacao_pct)}
+        <br><span class="mono-dim" style="font-size:10px;" title="pico de ${fmtPrice(p.peak_price_usd)}">pico ${fmtVar(p.queda_do_pico_pct)}</span></td>
+      <td class="${classeVar(p.pnl_aberto_usd)}">${fmtUsd(p.pnl_aberto_usd)}</td>
       <td>${p.baleias.map(h => p.baleias_que_sairam.includes(h)
             ? `<span style="color:var(--red)">@${esc(h)} saiu</span>` : '@' + esc(h)).join(', ') || '--'}</td>
       <td class="mono-dim">${fmtTime(p.opened_at)}</td>
@@ -736,8 +820,8 @@ async function refresh() {
         j('/api/coerencia'),
       ]);
     renderTiles(state);
-    renderTrades(trades);
     renderPositions(positions);
+    renderTrades(trades);
     renderWallets(wallets);
     renderScamChecks(scamChecks);
     renderRuns(runs, statusPesquisa);
