@@ -262,6 +262,24 @@
   /* --- Configuracao editavel --- */
   .cfg-grupo { margin-bottom: 14px; }
   .cfg-grupo h3 { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--cyan); margin: 0 0 8px 0; }
+  /* Uma seção por ESTRATÉGIA. Com duas categorias comprando a mesma banca,
+     "Take-profit" e "Patamar antes de proteger" ficavam na mesma lista
+     parecendo a mesma coisa - e errar qual é qual custa dinheiro. */
+  .cfg-secao { border-left: 3px solid var(--panel-border); padding-left: 12px; margin: 0 0 22px 0; }
+  .cfg-secao.baleia { border-left-color: var(--cyan); }
+  .cfg-secao.lancamento { border-left-color: var(--amber); }
+  .cfg-secao > h2 {
+    font-size: 12.5px; letter-spacing: 1px; margin: 0 0 4px 0; display: flex;
+    align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .cfg-secao.baleia > h2 { color: var(--cyan); }
+  .cfg-secao.lancamento > h2 { color: var(--amber); }
+  .cfg-secao .secao-nota { font-size: 10.5px; color: var(--dim); margin: 0 0 10px 0; }
+  .cfg-secao .secao-selo {
+    font-size: 9.5px; letter-spacing: 1px; padding: 2px 6px; border-radius: 3px;
+    background: var(--overlay-subtle); border: 1px solid var(--panel-border); color: var(--dim);
+  }
+  .cfg-secao .secao-selo.ativo { color: var(--green); border-color: var(--green); }
   .cfg-linha { display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center; margin-bottom: 7px; }
   .cfg-linha label { font-size: 12px; }
   .cfg-linha .ajuda { display: block; font-size: 10.5px; color: var(--dim); margin-top: 2px; }
@@ -468,21 +486,58 @@ async function carregarConfig(forcar) {
   cfgSujo = false;
   document.getElementById('cfg-status').textContent = '';
 
-  const grupos = [];
+  // seção (= estratégia) -> grupo -> campos
+  const secoes = [];
   for (const d of cfgDefinicoes) {
-    let g = grupos.find(x => x.nome === d.grupo);
-    if (!g) { g = {nome: d.grupo, campos: []}; grupos.push(g); }
+    let s = secoes.find(x => x.nome === d.secao);
+    if (!s) { s = {nome: d.secao, grupos: []}; secoes.push(s); }
+    let g = s.grupos.find(x => x.nome === d.grupo);
+    if (!g) { g = {nome: d.grupo, campos: []}; s.grupos.push(g); }
     g.campos.push(d);
   }
-  document.getElementById('cfg-form').innerHTML = grupos.map(g => `
-    <div class="cfg-grupo">
-      <h3>${esc(g.nome)}</h3>
-      ${g.campos.map(c => `
-        <div class="cfg-linha">
-          <label for="cfg-${c.key}">${esc(c.rotulo)}<span class="ajuda">${esc(c.ajuda)}</span></label>
-          ${c.tipo === 'bool'
-            ? `<input type="checkbox" id="cfg-${c.key}" ${c.valor ? 'checked' : ''} onchange="marcarSujo(this)">`
-            : `<input type="text" id="cfg-${c.key}" value="${esc(c.valor)}" oninput="marcarSujo(this)">`}
+
+  const compraLancamento = cfgDefinicoes.find(d => d.key === 'lancamento_comprar');
+  const classeDaSecao = nome =>
+    nome.includes('baleia') ? 'baleia' : (nome.includes('lançamento') ? 'lancamento' : 'geral');
+
+  function cabecalhoDaSecao(nome) {
+    if (classeDaSecao(nome) === 'baleia') {
+      return `<span class="secao-selo ativo">OPERANDO</span>`;
+    }
+    if (classeDaSecao(nome) === 'lancamento') {
+      return compraLancamento && compraLancamento.valor
+        ? `<span class="secao-selo ativo">COMPRANDO</span>`
+        : `<span class="secao-selo">SÓ OBSERVA</span>`;
+    }
+    return '';
+  }
+
+  function notaDaSecao(nome) {
+    if (classeDaSecao(nome) === 'baleia') {
+      return 'Nada aqui vale para a categoria de lançamento.';
+    }
+    if (classeDaSecao(nome) === 'lancamento') {
+      return compraLancamento && compraLancamento.valor
+        ? 'Parâmetros exclusivos desta categoria - ela não herda nada da estratégia de baleia.'
+        : 'Parâmetros exclusivos desta categoria. Enquanto "Comprar lançamentos" estiver desligado, nada aqui abre posição.';
+    }
+    return 'Vale para as duas estratégias.';
+  }
+
+  document.getElementById('cfg-form').innerHTML = secoes.map(s => `
+    <div class="cfg-secao ${classeDaSecao(s.nome)}">
+      <h2>${esc(s.nome)} ${cabecalhoDaSecao(s.nome)}</h2>
+      <p class="secao-nota">${esc(notaDaSecao(s.nome))}</p>
+      ${s.grupos.map(g => `
+        <div class="cfg-grupo">
+          <h3>${esc(g.nome)}</h3>
+          ${g.campos.map(c => `
+            <div class="cfg-linha">
+              <label for="cfg-${c.key}">${esc(c.rotulo)}<span class="ajuda">${esc(c.ajuda)}</span></label>
+              ${c.tipo === 'bool'
+                ? `<input type="checkbox" id="cfg-${c.key}" ${c.valor ? 'checked' : ''} onchange="marcarSujo(this)">`
+                : `<input type="text" id="cfg-${c.key}" value="${esc(c.valor)}" oninput="marcarSujo(this)">`}
+            </div>`).join('')}
         </div>`).join('')}
     </div>`).join('');
 }
