@@ -248,9 +248,35 @@ def observar_lancamento(session: Session, token: Token, fonte: str = "fabrica") 
     return obs
 
 
-def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25) -> int:
-    """Avanca as observacoes abertas em duas etapas, e fecha na maturidade.
+def sinais_dos_primeiros_minutos(velas: list[dict], minutos: int = 5) -> dict:
+    """Sinal de vida dos primeiros minutos, a partir de velas de 1 minuto.
 
+    Tudo aqui e contado DESDE O NASCIMENTO, que e o que falta nos campos
+    prontos da Mobula: `buyers15min` e `volume1hUSD` sao janelas relativas ao
+    instante da consulta. Consultados aos 30 minutos de vida, eles falam dos
+    minutos 15-30 - e a mediana de "compradores_15min" deu 0 tanto para quem
+    fez 2x quanto para quem morreu, porque a essa altura ja tinha acabado.
+    """
+    base = velas[0].get("close") or velas[0].get("open")
+    saida = {"n_velas": len(velas)}
+    for janela in (1, 3, 5):
+        pedaco = velas[:janela]
+        volumes = [(v.get("volume") or 0.0) for v in pedaco]
+        fechamentos = [v.get("close") for v in pedaco if v.get("close")]
+        saida[f"vol_{janela}min_usd"] = sum(volumes)
+        saida[f"mudos_{janela}min"] = sum(1 for v in volumes if v <= 0)
+        saida[f"mult_{janela}min"] = (max(fechamentos) / base) if (fechamentos and base) else None
+    saida["preco_1a_vela_usd"] = base
+    return saida
+
+
+def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25) -> int:
+    """Avanca as observacoes abertas em tres etapas, e fecha na maturidade.
+
+    0. **Retrato precoce** (aos `observacao_sinais_minutos`): velas de 1
+       minuto desde o nascimento. E o UNICO retrato que pode virar criterio de
+       compra - o dos 30 minutos chega depois do pico em 57% dos casos que
+       sobem, entao usa-lo como gatilho seria comprar o fim do movimento.
     1. **Segundo retrato** (aos `observacao_metricas_minutos`): as metricas
        comportamentais so existem depois que houve negociacao. No minuto zero
        o token tem 3 holders e top10 de 100% - medido, bundlers ficou zerado
@@ -267,6 +293,7 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
     from . import settings
     from .models import LaunchObservation
 
+    idade_sinais = settings.get(session, "observacao_sinais_minutos")
     idade_metricas = settings.get(session, "observacao_metricas_minutos")
     maturar_horas = settings.get(session, "observacao_maturar_horas")
     limite_descarte = utcnow() - timedelta(days=dias)
@@ -289,6 +316,44 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
             obs.encerrada = True
             session.commit()
             continue
+
+        # 0) retrato precoce: o sinal de vida dos primeiros minutos.
+        # A idade aqui e contada do NASCIMENTO, nao da descoberta - as velas
+        # sao buscadas desde o nascimento, entao um token descoberto tarde
+        # ainda devolve os primeiros minutos dele, se a Mobula ainda os tiver.
+        nasceu = token.launched_at
+        idade_real_min = ((agora - nasceu).total_seconds() / 60.0) if nasceu else idade_h * 60
+        if obs.sinais_iniciais is None and idade_real_min >= idade_sinais:
+            if nasceu is None:
+                # sem nascimento on-chain nao da pra contar "desde o minuto
+                # zero" - registrado como isso mesmo, e nao como volume zero.
+                obs.sinais_iniciais = {"sem_nascimento": True}
+                obs.sinais_iniciais_em = agora
+                session.commit()
+            else:
+                try:
+                    velas = mobula.ohlcv(
+                        token.chain,
+                        token.contract_address,
+                        period="1m",
+                        desde_ms=int(nasceu.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                        quantidade=int(idade_sinais) + 5,
+                    )
+                except mobula.LimiteDeTaxa:
+                    return tocadas
+                if velas:
+                    obs.sinais_iniciais = sinais_dos_primeiros_minutos(velas, int(idade_sinais))
+                    obs.sinais_iniciais_em = agora
+                    session.commit()
+                    tocadas += 1
+                    continue
+                if idade_real_min > 120:
+                    # duas horas sem vela nenhuma: ou nunca negociou, ou a
+                    # Mobula nao guarda mais esse minuto. Marca e para de
+                    # tentar - mas marca QUAL das duas coisas nao da pra saber.
+                    obs.sinais_iniciais = {"sem_candle": True, "idade_min": round(idade_real_min)}
+                    obs.sinais_iniciais_em = agora
+                    session.commit()
 
         # 1) segundo retrato, quando as metricas ja se formaram
         if obs.metricas_maduras is None and idade_h * 60 >= idade_metricas:

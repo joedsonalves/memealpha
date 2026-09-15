@@ -29,6 +29,8 @@ _ADDED_COLUMNS = {
         "metricas_maduras_em": "DATETIME",
         "pico_mult": "FLOAT",
         "horas_ate_pico": "FLOAT",
+        "sinais_iniciais": "JSON",
+        "sinais_iniciais_em": "DATETIME",
     },
     "tokens": {
         "launched_at": "DATETIME",

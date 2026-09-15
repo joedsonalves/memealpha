@@ -107,6 +107,14 @@ def main() -> None:
         acoes_24h = session.query(WalletAction).filter(WalletAction.ts_observed >= desde).count()
         print(f"   ações de baleia (24h)        {acoes_24h}")
 
+        # retrato precoce: o único que pode virar critério de COMPRA
+        com_sinais = [o for o in observacoes if o.sinais_iniciais]
+        uteis = [o for o in com_sinais if o.sinais_iniciais.get("n_velas")]
+        print(f"   retrato dos primeiros {v['observacao_sinais_minutos']:g}min     "
+              f"{len(uteis)} com velas de {len(com_sinais)} tentados")
+        if com_sinais and not uteis:
+            print("     (nenhum com vela ainda - pode ser atraso da Mobula no minuto zero)")
+
         # --- o que fazer agora ---
         print("\n Próximo passo")
         if len(com_resultado) < AMOSTRA_ALVO:

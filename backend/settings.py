@@ -220,6 +220,12 @@ DEFINICOES: list[Definicao] = [
               "custaria mais do que vale.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_atualizar_por_ciclo", "int", 20, "Observações reamostradas por ciclo",
               "Quantas observações abertas têm o preço atualizado a cada ciclo.", "Observação de lançamentos (não compra)"),
+    Definicao("observacao_sinais_minutos", "float", 5.0, "Idade do retrato precoce (min)",
+              "Idade em que o bot busca as velas de 1 MINUTO desde o nascimento e grava o sinal de "
+              "vida dos primeiros minutos: volume em 1/3/5 min, quantos minutos não tiveram "
+              "negociação nenhuma, e quanto o preço andou. É o único retrato que pode virar "
+              "critério de compra - o dos 30 minutos chega depois do pico em 57% dos casos que "
+              "sobem. Custa uma chamada por observação.", "Observação de lançamentos (não compra)"),
     Definicao("observacao_metricas_minutos", "float", 30.0, "Idade do 2º retrato (min)",
               "Quando tirar o retrato comportamental que vale como critério. No minuto zero o token "
               "tem 3 holders e top 10 de 100% - bundler e insider ainda não existem porque ninguém "

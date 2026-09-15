@@ -397,6 +397,15 @@ class LaunchObservation(Base):
     # observacoes. E este retrato que serve de criterio, nao o do nascimento.
     metricas_maduras: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     metricas_maduras_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # PRIMEIRO retrato, dos minutos iniciais - e o unico que pode virar
+    # criterio de COMPRA, porque o dos 30min chega depois do pico em 57% dos
+    # casos que sobem. Medido em VELAS DE 1 MINUTO desde o nascimento, e nao
+    # nos campos buyers15min/volume1h da Mobula: aqueles sao janelas relativas
+    # ao INSTANTE DA CONSULTA, entao aos 30 minutos de vida eles descrevem os
+    # minutos 15-30, depois da festa. Foi o que fez a mediana de
+    # "compradores_15min" dar 0 tanto para quem fez 2x quanto para quem morreu.
+    sinais_iniciais: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    sinais_iniciais_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # resultado final, calculado dos candles (nao da amostragem esparsa)
     pico_mult: Mapped[float | None] = mapped_column(Float, nullable=True)
     horas_ate_pico: Mapped[float | None] = mapped_column(Float, nullable=True)
