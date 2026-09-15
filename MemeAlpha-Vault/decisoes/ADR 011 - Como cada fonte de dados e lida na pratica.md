@@ -38,3 +38,16 @@ sozinho, o bot só espia o resultado.
 Se a interceptação de resposta se mostrar frágil (a API muda, o payload não tem o que precisa),
 o caminho de fallback é o mesmo do fomo.family: DOM scraping do painel lateral do mapa
 (`RightPanel`), que também mostra os números de concentração em texto.
+
+## DexScreener — só link de consulta humana, nunca fonte de dado do bot (15/09/2026)
+
+O botão de gráfico do dashboard aponta para `https://dexscreener.com/<slug>/<endereço>`. Conferido
+na API pública (`api.dexscreener.com/latest/dex/tokens/<endereço>`) para as cinco redes que
+aparecem no banco: o `chainId` deles bate com o nosso `chain` em `solana`, `base`, `ethereum` e —
+o que eu não esperava — **`robinhood` também está lá** (par `uniswap` v4 contra USDG). A única
+divergência de nome é a BNB Chain, que lá se chama `bsc`. Por isso o mapa no
+`backend/api.py` tem uma entrada só.
+
+Fica explícito que isso é **link, não fonte**: o preço que o dashboard mostra continua vindo do
+snapshot que o runner tirou (Mobula), com a hora da leitura ao lado. Trocar a fonte de preço por
+DexScreener seria outra decisão, e passaria por medir latência e cobertura primeiro.
