@@ -61,6 +61,7 @@ EXPLORER_URL = {
     "robinhood": blockscout.ROBINHOOD + "/token/{addr}",
     "bnb": "https://bscscan.com/token/{addr}",
     "base": "https://basescan.org/token/{addr}",
+    "polygon": "https://polygonscan.com/token/{addr}",
     "ethereum": "https://etherscan.io/token/{addr}",
 }
 

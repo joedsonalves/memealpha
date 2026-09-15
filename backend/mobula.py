@@ -30,10 +30,13 @@ from . import secrets_crypto
 BASE = "https://api.mobula.io"
 CHAIN_IDS = {
     "robinhood": "evm:4663",
-    "ethereum": "evm:1",
+    "polygon": "evm:137",
     "bnb": "evm:56",
     "base": "evm:8453",
     "solana": "solana",
+    # ethereum saiu das redes operadas, mas continua aqui: token de eth ja
+    # coletado precisa seguir sendo precificado para a medicao nao ficar cega.
+    "ethereum": "evm:1",
 }
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

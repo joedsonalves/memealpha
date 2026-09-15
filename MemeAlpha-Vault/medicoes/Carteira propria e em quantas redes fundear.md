@@ -30,6 +30,13 @@ Robinhood, BNB, Base e Ethereum são EVM: **o mesmo endereço vale nas quatro**.
 segundo endereço, derivável da mesma seed. E **91% do movimento está em robinhood + solana** — se
 fundear só duas redes, são essas.
 
+> **Atualização 15/09/2026 — ethereum saiu, polygon entrou.** Decisão do usuário: o gás da L1
+> inviabiliza o trade nesta banca, e a rede respondia por 6 das 1.702 ações coletadas. Polygon tomou
+> o lugar dela nos dois mapas de `networkId` (`launchpad.py`, `fomo_client.py`), no
+> `mobula.CHAIN_IDS` e no link de explorer do dashboard. Como polygon também é EVM, isso **não muda
+> a conta das duas chaves** — continua sendo uma EVM + uma Solana. Falta confirmar se o fomo.family
+> serve polygon: o mapa traduz o que o site manda, não adiciona rede.
+
 **3. A velocidade não vem da carteira.** Assinar leva microssegundos. O que manda, em ordem de
 impacto: (a) o dinheiro já estar na rede certa; (b) RPC dedicado em vez de público — é onde mora a
 maior parte da latência; (c) transação pré-montada com nonce pré-calculado; (d) priority fee / tip;

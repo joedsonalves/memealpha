@@ -457,11 +457,15 @@ def get_token_snapshot(ctx: BrowserContext, chain: str, contract_address: str) -
 # resolucao de simbolo que acertava ~30%, e a deduplicacao que fundia duas
 # ordens iguais numa so.
 
+# Ethereum saiu daqui junto com a lista de lancamentos: swap de baleia em rede
+# nao mapeada e ignorado, que e o jeito de nao abrir posicao onde o gas
+# inviabiliza o trade. Token de ethereum ja no banco continua sendo lido e
+# precificado normalmente - o que muda e que nao nasce sinal novo.
 REDE_POR_NETWORK_ID = {
     4663: "robinhood",
     1399811149: "solana",
     56: "bnb",
-    1: "ethereum",
+    137: "polygon",
     8453: "base",
 }
 

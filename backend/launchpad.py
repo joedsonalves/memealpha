@@ -48,12 +48,17 @@ FABRICAS_ROBINHOOD = {
 NOMES_DE_PARAMETRO_DO_TOKEN = ("token", "asset")
 
 
-# networkId como o fomo.family usa na API propria (visto no trafego da pagina)
+# networkId como o fomo.family usa na API propria (visto no trafego da pagina).
+# Ethereum saiu e Polygon entrou no lugar (decisao do usuario, 15/09/2026): o
+# gas da L1 come o trade neste tamanho de banca, e a rede so tinha 6 compras de
+# baleia em toda a coleta. Este mapa TRADUZ o que o site manda - se o
+# fomo.family nao servir Polygon, a linha nao inventa lancamento nenhum, so
+# fica sem uso.
 REDE_POR_NETWORK_ID = {
     4663: "robinhood",
     1399811149: "solana",
     56: "bnb",
-    1: "ethereum",
+    137: "polygon",
     8453: "base",
 }
 
