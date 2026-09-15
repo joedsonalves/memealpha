@@ -10,6 +10,17 @@ Bot de trade de memecoins que:
 - roda pesquisa via Claude Code (elevado, `--dangerously-skip-permissions`) duas vezes por dia: uma sobre o estado das memecoins já trackeadas, outra caçando lançamentos novos para sniping;
 - opera com banca fictícia enquanto o app está em desenvolvimento, registrando histórico e métricas de acerto.
 
+## Prioridade atual (15/09/2026)
+
+**A categoria de compra de lançamento** — decisão do usuário. Ela existe em código e está
+desligada; falta um número para ligá-la: o limiar de volume dos primeiros minutos que separa
+vencedor de cemitério. A coleta desse dado já roda em toda observação nova (retrato precoce aos 5
+minutos), e começa a valer no próximo restart do runner.
+
+- a regra da categoria: [[decisoes/ADR 032 - Categoria de compra de lancamento, patamar de 3000% e devolucao do excedente]]
+- o que falta medir: [[medicoes/Sinal de vida nos primeiros minutos do lancamento]]
+- de onde veio o número 3000: [[medicoes/Alvo de venda do lancamento - 3000% e trailing sobre o excedente]]
+
 ## Mapa
 
 - [[Arquitetura]] — como as peças se encaixam

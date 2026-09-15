@@ -16,6 +16,19 @@ fecha em +4000%; pico em +10000% fecha em +6500%.
 
 Ela **nasce desligada** (`lancamento_comprar` = não). Ligar é decisão do usuário, no dashboard.
 
+## Prioridade do projeto (15/09/2026)
+
+O usuário registrou, com estas palavras, que **esta é a categoria de maior valor do MemeAlpha**.
+Isso contraria o que os números isolados sugeririam — a estratégia de baleia é a que opera e a de
+lançamento nunca comprou nada —, e o motivo é o tamanho da cauda: entrando cedo, o FLYBRAIN dava
+190x em uma hora e fez +380.000% de ATH, enquanto o bot atrás de baleia tem pico mediano de +30%
+desde a entrada.
+
+Consequência prática: quando houver escolha de onde gastar esforço, ela vem primeiro. E o caminho
+crítico dela é **um número só** — o limiar de volume dos primeiros minutos (ver
+`../medicoes/Sinal de vida nos primeiros minutos do lancamento.md`). Todo o resto (saída, stake,
+filtros, tetos) já está implementado e desligado.
+
 ## Por que não é a categoria de projeto listado (ADR 029)
 
 Foi essa a confusão que motivou o registro. São duas regras parecidas de forma e opostas de
