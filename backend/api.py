@@ -61,6 +61,7 @@ EXPLORER_URL = {
     "robinhood": blockscout.ROBINHOOD + "/token/{addr}",
     "bnb": "https://bscscan.com/token/{addr}",
     "base": "https://basescan.org/token/{addr}",
+    "polygon": "https://polygonscan.com/token/{addr}",
     "ethereum": "https://etherscan.io/token/{addr}",
 }
 
@@ -211,6 +212,11 @@ def get_positions():
             pico = p.peak_price_usd or p.avg_entry_price_usd
             out.append(
                 {
+                    # de qual estrategia e esta posicao: "baleias" ou
+                    # "lancamento". Com duas categorias comprando a mesma
+                    # banca, misturar as duas na tabela esconderia qual esta
+                    # dando ou perdendo dinheiro.
+                    "categoria": p.category,
                     "quantity": p.quantity,
                     "avg_entry_price_usd": p.avg_entry_price_usd,
                     "custo_usd": custo,

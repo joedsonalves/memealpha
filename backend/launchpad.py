@@ -48,12 +48,17 @@ FABRICAS_ROBINHOOD = {
 NOMES_DE_PARAMETRO_DO_TOKEN = ("token", "asset")
 
 
-# networkId como o fomo.family usa na API propria (visto no trafego da pagina)
+# networkId como o fomo.family usa na API propria (visto no trafego da pagina).
+# Ethereum saiu e Polygon entrou no lugar (decisao do usuario, 15/09/2026): o
+# gas da L1 come o trade neste tamanho de banca, e a rede so tinha 6 compras de
+# baleia em toda a coleta. Este mapa TRADUZ o que o site manda - se o
+# fomo.family nao servir Polygon, a linha nao inventa lancamento nenhum, so
+# fica sem uso.
 REDE_POR_NETWORK_ID = {
     4663: "robinhood",
     1399811149: "solana",
     56: "bnb",
-    1: "ethereum",
+    137: "polygon",
     8453: "base",
 }
 
@@ -197,6 +202,8 @@ def observar_lancamento(session: Session, token: Token, fonte: str = "fabrica") 
     if ja is not None:
         return ja
 
+    # LimiteDeTaxa sobe de proposito: quem chama precisa saber que a cota
+    # acabou, e nao registrar o token como "a Mobula ainda nao conhece".
     d = mobula.detalhes(token.chain, token.contract_address)
     if not d:
         return None
@@ -241,9 +248,66 @@ def observar_lancamento(session: Session, token: Token, fonte: str = "fabrica") 
     return obs
 
 
-def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25) -> int:
-    """Avanca as observacoes abertas em duas etapas, e fecha na maturidade.
+def sinais_dos_primeiros_minutos(velas: list[dict], minutos: int = 5, inicio_ms: int | None = None) -> dict:
+    """Sinal de vida dos primeiros minutos, a partir de velas de 1 minuto.
 
+    Tudo e contado DESDE O NASCIMENTO, que e o que falta nos campos prontos da
+    Mobula: `buyers15min` e `volume1hUSD` sao janelas relativas ao instante da
+    consulta. Consultados aos 30 minutos de vida, eles falam dos minutos 15-30 -
+    e a mediana de "compradores_15min" deu 0 tanto para quem fez 2x quanto para
+    quem morreu, porque a essa altura ja tinha acabado.
+
+    **As janelas sao recortadas pelo CARIMBO DE TEMPO de cada vela, nunca pela
+    posicao dela na lista.** A Mobula devolve so os minutos que tiveram
+    negociacao, e nao uma vela por minuto: na primeira coleta, tokens de 30
+    minutos de vida voltaram com 1 ou 2 velas. Fatiar `velas[:5]` chamava de
+    "os 5 primeiros minutos" um pedaco que podia cobrir meia hora, e fazia
+    "minutos mudos" dar sempre zero - minuto sem negociacao nao vira vela, logo
+    nao havia o que contar. Mesmo erro de sempre: numero plausivel no lugar de
+    um erro.
+    """
+    # A vela da Mobula e um BALDE alinhado ao minuto: um token que nasce no
+    # segundo 38 tem a vela do proprio nascimento comecando 38s ANTES dele.
+    # Ancorar no instante exato do nascimento jogava essa vela para o indice
+    # -1 e fazia "negociados" passar do tamanho da janela (6 de 5). O minuto
+    # zero e o balde em que o contrato nasceu, nao o segundo em que nasceu.
+    referencia = inicio_ms if inicio_ms is not None else velas[0].get("time")
+    base_ms = (referencia // 60_000) * 60_000 if referencia is not None else None
+    base = velas[0].get("close") or velas[0].get("open")
+    saida = {"versao": 2, "n_velas": len(velas)}
+    for janela in (1, 3, 5):
+        limite = (base_ms + janela * 60_000) if base_ms is not None else None
+        if limite is None:
+            pedaco = []
+        else:
+            pedaco = [v for v in velas if v.get("time") is not None and v["time"] < limite]
+        fechamentos = [v.get("close") for v in pedaco if v.get("close")]
+        indices = {
+            int((v["time"] - base_ms) // 60_000) for v in pedaco if (v.get("volume") or 0) > 0
+        }
+        # so conta minuto DENTRO da janela: fora dela nao e "negociado aqui"
+        minutos_negociados = {i for i in indices if 0 <= i < janela}
+        saida[f"vol_{janela}min_usd"] = sum((v.get("volume") or 0.0) for v in pedaco)
+        saida[f"negociados_{janela}min"] = len(minutos_negociados)
+        saida[f"mudos_{janela}min"] = max(0, janela - len(minutos_negociados))
+        saida[f"mult_{janela}min"] = (max(fechamentos) / base) if (fechamentos and base) else None
+    saida["preco_1a_vela_usd"] = base
+    # As velas cruas ficam guardadas: sao poucas, e sem elas qualquer conserto
+    # de conta como este precisaria gastar cota de novo para recalcular.
+    saida["velas"] = [
+        {"t": v.get("time"), "c": v.get("close"), "v": v.get("volume")}
+        for v in velas[: minutos + 5]
+    ]
+    return saida
+
+
+def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25) -> int:
+    """Avanca as observacoes abertas em tres etapas, e fecha na maturidade.
+
+    0. **Retrato precoce** (aos `observacao_sinais_minutos`): velas de 1
+       minuto desde o nascimento. E o UNICO retrato que pode virar criterio de
+       compra - o dos 30 minutos chega depois do pico em 57% dos casos que
+       sobem, entao usa-lo como gatilho seria comprar o fim do movimento.
     1. **Segundo retrato** (aos `observacao_metricas_minutos`): as metricas
        comportamentais so existem depois que houve negociacao. No minuto zero
        o token tem 3 holders e top10 de 100% - medido, bundlers ficou zerado
@@ -260,17 +324,40 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
     from . import settings
     from .models import LaunchObservation
 
+    idade_sinais = settings.get(session, "observacao_sinais_minutos")
+    idade_sinais_maxima = settings.get(session, "observacao_sinais_idade_maxima_min")
     idade_metricas = settings.get(session, "observacao_metricas_minutos")
     maturar_horas = settings.get(session, "observacao_maturar_horas")
     limite_descarte = utcnow() - timedelta(days=dias)
 
-    abertas = (
+    # A FILA TEM ORDEM DE PRIORIDADE, e ela importa mais do que parece: a cota
+    # da Mobula é escassa e um ciclo só consegue algumas chamadas. Processando
+    # da mais antiga para a mais nova, como era antes, o orçamento inteiro ia
+    # para observações velhas e o token recém-nascido - que é o único que ainda
+    # dá para fotografar nos primeiros minutos - nunca era alcançado.
+    corte_jovem = utcnow() - timedelta(minutes=idade_sinais_maxima)
+    jovens = (
         session.query(LaunchObservation)
-        .filter(LaunchObservation.encerrada.is_(False))
-        .order_by(LaunchObservation.descoberto_em)
+        .filter(
+            LaunchObservation.encerrada.is_(False),
+            LaunchObservation.sinais_iniciais.is_(None),
+            LaunchObservation.descoberto_em >= corte_jovem,
+        )
+        .order_by(LaunchObservation.descoberto_em.desc())
         .limit(maximo)
         .all()
     )
+    resto = (
+        session.query(LaunchObservation)
+        .filter(
+            LaunchObservation.encerrada.is_(False),
+            LaunchObservation.id.notin_([o.id for o in jovens]) if jovens else True,
+        )
+        .order_by(LaunchObservation.descoberto_em)
+        .limit(max(0, maximo - len(jovens)))
+        .all()
+    )
+    abertas = jovens + resto
 
     tocadas = 0
     for obs in abertas:
@@ -283,9 +370,65 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
             session.commit()
             continue
 
+        # 0) retrato precoce: o sinal de vida dos primeiros minutos.
+        # A idade aqui e contada do NASCIMENTO, nao da descoberta - as velas
+        # sao buscadas desde o nascimento, entao um token descoberto tarde
+        # ainda devolve os primeiros minutos dele, se a Mobula ainda os tiver.
+        nasceu = token.launched_at
+        idade_real_min = ((agora - nasceu).total_seconds() / 60.0) if nasceu else idade_h * 60
+        if obs.sinais_iniciais is None and idade_real_min >= idade_sinais:
+            if nasceu is None:
+                # sem nascimento on-chain nao da pra contar "desde o minuto
+                # zero" - registrado como isso mesmo, e nao como volume zero.
+                obs.sinais_iniciais = {"sem_nascimento": True}
+                obs.sinais_iniciais_em = agora
+                session.commit()
+            elif idade_sinais_maxima > 0 and idade_real_min > idade_sinais_maxima:
+                # velho demais para fotografar ao vivo. Marcado sem gastar
+                # chamada, para a fila não travar em cima do passado - a
+                # medição retroativa é trabalho do scripts.estudo_primeiros_minutos.
+                obs.sinais_iniciais = {"tarde_demais": True, "idade_min": round(idade_real_min)}
+                obs.sinais_iniciais_em = agora
+                session.commit()
+            else:
+                try:
+                    velas = mobula.ohlcv(
+                        token.chain,
+                        token.contract_address,
+                        period="1m",
+                        desde_ms=int(nasceu.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                        quantidade=int(idade_sinais) + 5,
+                    )
+                except mobula.LimiteDeTaxa:
+                    return tocadas
+                if velas:
+                    obs.sinais_iniciais = sinais_dos_primeiros_minutos(
+                        velas,
+                        int(idade_sinais),
+                        inicio_ms=int(nasceu.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                    )
+                    obs.sinais_iniciais_em = agora
+                    session.commit()
+                    tocadas += 1
+                    continue
+                if idade_real_min > 120:
+                    # duas horas sem vela nenhuma: ou nunca negociou, ou a
+                    # Mobula nao guarda mais esse minuto. Marca e para de
+                    # tentar - mas marca QUAL das duas coisas nao da pra saber.
+                    obs.sinais_iniciais = {"sem_candle": True, "idade_min": round(idade_real_min)}
+                    obs.sinais_iniciais_em = agora
+                    session.commit()
+
         # 1) segundo retrato, quando as metricas ja se formaram
         if obs.metricas_maduras is None and idade_h * 60 >= idade_metricas:
-            d = mobula.detalhes(token.chain, token.contract_address)
+            try:
+                d = mobula.detalhes(token.chain, token.contract_address)
+            except mobula.LimiteDeTaxa:
+                # a cota acabou: PARA o lote. Insistir so queima tentativa, e
+                # gravar o que nao veio seria inventar retrato vazio. As
+                # observacoes ficam abertas e o proximo ciclo pega de onde
+                # parou - "nao consegui ler" nunca vira "nao tem".
+                return tocadas
             if d:
                 obs.metricas_maduras = {
                     "bundlers_count": d.get("bundlersCount"),
@@ -310,13 +453,18 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
 
         # 2) maturidade: uma chamada de candles resolve o caminho inteiro
         if idade_h >= maturar_horas:
-            candles = mobula.ohlcv(
-                token.chain,
-                token.contract_address,
-                period="5m",
-                desde_ms=int(obs.descoberto_em.replace(tzinfo=timezone.utc).timestamp() * 1000),
-                quantidade=int(maturar_horas * 12) + 24,
-            )
+            try:
+                candles = mobula.ohlcv(
+                    token.chain,
+                    token.contract_address,
+                    period="5m",
+                    desde_ms=int(obs.descoberto_em.replace(tzinfo=timezone.utc).timestamp() * 1000),
+                    quantidade=int(maturar_horas * 12) + 24,
+                )
+            except mobula.LimiteDeTaxa:
+                # nao encerra a observacao: sem candles, encerrar gravaria
+                # "sem resultado" num token que so nao pode ser lido agora.
+                return tocadas
             fechamentos = [c for c in candles if c.get("close")]
             if fechamentos and obs.preco_inicial_usd:
                 pico = max(fechamentos, key=lambda c: c["close"])
@@ -335,16 +483,36 @@ def atualizar_observacoes(session: Session, dias: float = 3.0, maximo: int = 25)
 
 
 def rodar_observacao(session: Session, ctx, log=print) -> None:
-    """Passo do ciclo: descobre lancamentos novos e reamostra os abertos.
+    """Passo do ciclo: AVANCA as observacoes abertas e so entao descobre novas.
 
     NAO COMPRA NADA - e o ponto todo. Falha aqui nunca derruba o ciclo: e
     coleta de evidencia, nao operacao.
+
+    **A ordem e deliberada e custou uma coleta parada para ser descoberta.**
+    Antes era o contrario: descobrir primeiro, avancar depois. Cada token novo
+    registrado custa uma chamada a Mobula, e a cota do plano gratuito da para
+    poucas por minuto - entao o registro comia o orcamento inteiro do ciclo e o
+    avanco nunca acontecia. O problema e que o retrato dos primeiros minutos e
+    PERECIVEL: ou ele e tirado enquanto o token e novo, ou nao existe mais.
+    Registrar mais um lancamento, ao contrario, pode esperar o proximo ciclo -
+    nascem ~1.400 por dia.
     """
     from . import settings
     from .models import LaunchObservation
 
     if not settings.get(session, "observar_lancamentos"):
         return
+
+    # 0) avanca o que ja esta aberto - retrato precoce primeiro de tudo
+    try:
+        atualizadas = atualizar_observacoes(
+            session,
+            dias=settings.get(session, "observacao_dias"),
+            maximo=settings.get(session, "observacao_atualizar_por_ciclo"),
+        )
+    except Exception as exc:
+        log(f"  [observacao] falha ao reamostrar: {exc}")
+        atualizadas = 0
 
     # (fonte, chain, endereco, simbolo) - a fonte e o que permite comparar
     # depois "mangueira bruta" contra "lista curada" na MESMA rede.
@@ -408,6 +576,9 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
             continue
         try:
             obs = observar_lancamento(session, token, fonte=fonte)
+        except mobula.LimiteDeTaxa:
+            log("  [observacao] cota da Mobula estourada - paro de registrar neste ciclo.")
+            break
         except Exception:
             continue
         if obs is not None:
@@ -418,16 +589,6 @@ def rodar_observacao(session: Session, ctx, log=print) -> None:
                 f"bundlers={obs.bundlers_pct if obs.bundlers_pct is None else round(obs.bundlers_pct)}% "
                 f"taxa={obs.taxa_efetiva_pct if obs.taxa_efetiva_pct is None else round(obs.taxa_efetiva_pct, 2)}%"
             )
-
-    try:
-        atualizadas = atualizar_observacoes(
-            session,
-            dias=settings.get(session, "observacao_dias"),
-            maximo=settings.get(session, "observacao_atualizar_por_ciclo"),
-        )
-    except Exception as exc:
-        log(f"  [observacao] falha ao reamostrar: {exc}")
-        atualizadas = 0
 
     abertas = session.query(LaunchObservation).filter(LaunchObservation.encerrada.is_(False)).count()
     if registrados or atualizadas:

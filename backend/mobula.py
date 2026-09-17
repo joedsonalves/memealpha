@@ -30,10 +30,13 @@ from . import secrets_crypto
 BASE = "https://api.mobula.io"
 CHAIN_IDS = {
     "robinhood": "evm:4663",
-    "ethereum": "evm:1",
+    "polygon": "evm:137",
     "bnb": "evm:56",
     "base": "evm:8453",
     "solana": "solana",
+    # ethereum saiu das redes operadas, mas continua aqui: token de eth ja
+    # coletado precisa seguir sendo precificado para a medicao nao ficar cega.
+    "ethereum": "evm:1",
 }
 _UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -51,13 +54,48 @@ class SemChave(RuntimeError):
     pass
 
 
+class LimiteDeTaxa(RuntimeError):
+    """A Mobula recusou por limite de taxa e as tentativas acabaram.
+
+    Existe para separar **"nao tem"** de **"nao consegui ler"** - a regra do
+    projeto que ja foi quebrada cinco vezes por fontes que devolvem resposta
+    plausivel em vez de erro. Antes, retry esgotado virava `None`, que os
+    chamadores leem como "token sem historico": um estudo rodado com o limite
+    estourado concluia que 138 de 200 lancamentos estavam mortos quando na
+    verdade a resposta nunca chegou. Quem chama decide o que fazer - o runner
+    tenta de novo no proximo ciclo, um estudo precisa PARAR e refazer devagar.
+    """
+
+
+# Quantas vezes o limite de taxa mordeu desde que o processo subiu. O runner
+# olha isto pra avisar quando a cota esta sendo estourada de verdade.
+batidas_de_limite = 0
+
+# Freio que o proprio cliente aperta quando leva 429, e solta devagar quando
+# para de levar. Existe porque nao adianta so REPORTAR o limite: um estudo em
+# lote pede centenas de tokens seguidos e, sem freio, gasta as 4 tentativas de
+# cada um batendo na parede - 52 segundos por token para no fim nao ler nada.
+# Aperta rapido (dobra) e solta devagar (meio segundo por acerto), que e o
+# jeito de achar o ritmo sustentavel sem precisar saber qual e a cota.
+_PAUSA_EXTRA_MAXIMA = 20.0
+_pausa_extra = 0.0
+
+
+def ritmo_atual() -> float:
+    """Quanto o cliente esta se segurando, em segundos por chamada."""
+    return _pausa_extra
+
+
 def chave() -> str | None:
     return secrets_crypto.load_secret("mobula_api_key")
 
 
 def _get(path: str, params: dict, pausa: float = 0.35) -> dict | None:
-    """None quando nao deu pra ler. Nunca levanta por erro de rede/HTTP - a
-    ausencia de dado e um resultado normal aqui, nao uma falha do ciclo."""
+    """None quando a API respondeu e nao tinha o dado.
+
+    **Levanta `LimiteDeTaxa`** quando as tentativas acabaram em 429/503 - esse
+    caso NAO e ausencia de dado, e ausencia de resposta, e confundir os dois
+    faz estudo mentir com cara de resultado."""
     api_key = chave()
     if not api_key:
         raise SemChave("chave da Mobula nao configurada (~/.memealpha/secrets/mobula_api_key.enc)")
@@ -76,18 +114,27 @@ def _get(path: str, params: dict, pausa: float = 0.35) -> dict | None:
     # O plano gratuito limita por minuto e devolve 429. Engolir isso e
     # reportar "sem dado" faria um estudo dizer que token nao tem historico
     # quando so faltou esperar - ja aconteceu aqui, com 19 de 35 tokens.
+    global batidas_de_limite, _pausa_extra
+    limitado = False
     for tentativa in range(4):
-        time.sleep(pausa)
+        time.sleep(pausa + _pausa_extra)
         try:
             with urllib.request.urlopen(req, timeout=30) as resposta:
-                return json.loads(resposta.read().decode("utf-8"))
+                dados = json.loads(resposta.read().decode("utf-8"))
+                _pausa_extra = max(0.0, _pausa_extra - 0.5)
+                return dados
         except urllib.error.HTTPError as erro:
             if erro.code in (429, 503):
+                limitado = True
+                _pausa_extra = min(_PAUSA_EXTRA_MAXIMA, _pausa_extra * 2 + 1)
                 time.sleep(5 * (tentativa + 1))
                 continue
             return None
         except Exception:
             time.sleep(2 * (tentativa + 1))
+    if limitado:
+        batidas_de_limite += 1
+        raise LimiteDeTaxa(f"limite de taxa da Mobula em {path} (4 tentativas)")
     return None
 
 

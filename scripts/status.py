@@ -14,7 +14,7 @@ from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from backend import coerencia, settings, simulation  # noqa: E402
+from backend import coerencia, lancamento, settings, simulation  # noqa: E402
 from backend.db import get_session, init_db  # noqa: E402
 from backend.models import (  # noqa: E402
     LaunchObservation,
@@ -62,6 +62,28 @@ def main() -> None:
             saidas.append(f"time-stop {v['time_stop_horas']:g}h")
         print(f" Venda      {' | '.join(saidas) or 'NADA FECHA POSIÇÃO'}")
 
+        # --- categoria de lancamento (ADR 032) ---
+        pos_lanc = lancamento.posicoes_abertas(session)
+        if v["lancamento_comprar"]:
+            candidatos = len(lancamento.candidatos(session))
+            print(
+                f" Lançamento LIGADO: stake ${v['lancamento_stake_usd']:,.2f}, "
+                f"até {v['lancamento_idade_maxima_min']:g}min de vida, fonte "
+                f"{v['lancamento_fonte']}{' / redes ' + v['lancamento_redes'] if v['lancamento_redes'] else ''}"
+            )
+            saida_l = []
+            if v["lancamento_stop_loss_pct"]:
+                saida_l.append(f"stop {v['lancamento_stop_loss_pct']:.0%}")
+            if v["lancamento_time_stop_horas"]:
+                saida_l.append(f"time-stop {v['lancamento_time_stop_horas']:g}h")
+            saida_l.append(
+                f"patamar +{v['lancamento_patamar_pct']:.0%} devolvendo "
+                f"{v['lancamento_devolucao_pct']:.0%} do excedente"
+            )
+            print(f"            {pos_lanc} posições | {candidatos} candidatos agora | {' | '.join(saida_l)}")
+        else:
+            print(f" Lançamento desligado (só observa). Posições da categoria: {pos_lanc}")
+
         # --- coleta para viabilizar as categorias novas ---
         observacoes = session.query(LaunchObservation).all()
         com_resultado = [
@@ -84,6 +106,14 @@ def main() -> None:
         desde = utcnow() - timedelta(hours=24)
         acoes_24h = session.query(WalletAction).filter(WalletAction.ts_observed >= desde).count()
         print(f"   ações de baleia (24h)        {acoes_24h}")
+
+        # retrato precoce: o único que pode virar critério de COMPRA
+        com_sinais = [o for o in observacoes if o.sinais_iniciais]
+        uteis = [o for o in com_sinais if o.sinais_iniciais.get("n_velas")]
+        print(f"   retrato dos primeiros {v['observacao_sinais_minutos']:g}min     "
+              f"{len(uteis)} com velas de {len(com_sinais)} tentados")
+        if com_sinais and not uteis:
+            print("     (nenhum com vela ainda - pode ser atraso da Mobula no minuto zero)")
 
         # --- o que fazer agora ---
         print("\n Próximo passo")
